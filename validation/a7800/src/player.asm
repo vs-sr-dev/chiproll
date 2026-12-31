@@ -10,7 +10,7 @@
 ; next frame, so adjacent same-pitch notes are audibly distinct (POKEY has
 ; no envelope hardware — same trick the TIA player uses with AUDV bit 7).
 ; Driven by MARIA's end-of-display NMI, one step every
-; SONG_FRAMES_PER_STEP_NTSC frames.
+; SONG_FRAMES_PER_STEP_NTSC_FP frames (8.8 fixed point).
 ;
 ; Assembled with dasm:
 ;     dasm src/player.asm -f3 -obuild/song.bin ...
@@ -33,16 +33,16 @@ POKEY_BASE      = $0450
 POKEY_AUDCTL    = POKEY_BASE + PAUDCTL
 POKEY_SKCTL     = POKEY_BASE + PSKCTL
 
-; FRAMES_PER_STEP comes from song.asm's SONG_FRAMES_PER_STEP_NTSC symbol,
+; The step length comes from song.asm's SONG_FRAMES_PER_STEP_NTSC_FP symbol,
 ; which ChipRoll emits in the POKEY export based on the composition's BPM.
-FRAMES_PER_STEP equ SONG_FRAMES_PER_STEP_NTSC
 
 ; ----------------------------------------------------------------------------
 ; Zero-page state ($40..$FF is RAM block 0 / zero page on the 7800)
 ; ----------------------------------------------------------------------------
     SEG.U Variables
     org $40
-FrameCounter         ds 1   ; counts down 0..FRAMES_PER_STEP-1
+FrameCounter         ds 1   ; frames left in the current step
+StepFraction         ds 1   ; fractional part of the step length, carried over
 MusicPtrLo           ds 1   ; current pointer into the pattern stream
 MusicPtrHi           ds 1
 OrderIndex           ds 1   ; index into pokey_song_order
@@ -144,7 +144,7 @@ IRQ:
 ;
 ; First flushes any AUDC saved from the previous step's onset (one-frame
 ; defer = the silence-then-volume articulation pattern). Then, every
-; FRAMES_PER_STEP frames, reads the 9-byte step record and applies
+; step-length frames, reads the 9-byte step record and applies
 ; per-channel writes: onset bit set → write AUDC=$00 now, stash real
 ; AUDC for next frame; clear → write real AUDC through.
 ; ----------------------------------------------------------------------------
@@ -180,7 +180,14 @@ NoSv4:
     RTS
 
 DoStep:
-    LDA #FRAMES_PER_STEP
+    ; Next step length = whole frames + carry from the accumulated fraction, so
+    ; the average tempo matches the BPM exactly (120 BPM alternates 7 and 8).
+    LDA StepFraction
+    CLC
+    ADC #<SONG_FRAMES_PER_STEP_NTSC_FP
+    STA StepFraction
+    LDA #>SONG_FRAMES_PER_STEP_NTSC_FP
+    ADC #0
     STA FrameCounter
 
     ; Read 9-byte step: 0=AUDF1, 1=AUDC1, 2=AUDF2, 3=AUDC2, 4=AUDF3, 5=AUDC3,

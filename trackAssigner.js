@@ -33,6 +33,7 @@
 
     const SUPPORTED_CHIPS = ["NES", "TIA", "POKEY"];
     const C3_MIDI = 48; // soglia bass-by-median, esclusiva: median strict < 48 -> basso.
+    const POKEY_PURE_MIN_MIDI = 47; // B2: sotto, solo il Buzz arriva all'altezza giusta.
     const NES_PULSE_CHANNELS = ["pulse1", "pulse2"];
     const TIA_SLOTS = ["tia1", "tia2"];
     const POKEY_SLOTS = ["pokey1", "pokey2", "pokey3", "pokey4"];
@@ -52,6 +53,7 @@
     }
 
     function assignNes(tracks) {
+      const chip = "NES";
       const assigned = [];
       const unassigned = [];
       const claimed = new Set();
@@ -64,6 +66,7 @@
           track: tracks[bassIdx],
           channel: "triangle",
           personality: "Smooth bass",
+          audc: timbreFor(chip, tracks[bassIdx], "Smooth bass"),
         });
       }
 
@@ -75,6 +78,7 @@
           track: tracks[percIdx],
           channel: "noise",
           personality: "Noise/Percussion",
+          audc: timbreFor(chip, tracks[percIdx], "Noise/Percussion"),
         });
       }
 
@@ -107,6 +111,7 @@
           track,
           channel: NES_PULSE_CHANNELS[pulseSlot],
           personality: mapping.personality,
+          audc: timbreFor(chip, track, mapping.personality, mapping),
         });
         pulseSlot += 1;
         claimed.add(i);
@@ -128,6 +133,7 @@
     }
 
     function assignTia(tracks) {
+      const chip = "TIA";
       const assigned = [];
       const unassigned = [];
       const claimed = new Set();
@@ -144,6 +150,7 @@
           track,
           channel: TIA_SLOTS[slotIdx],
           personality: mapping.personality,
+          audc: timbreFor(chip, track, mapping.personality, mapping),
         });
         slotIdx += 1;
       }
@@ -155,6 +162,7 @@
           track: tracks[percIdx],
           channel: TIA_SLOTS[slotIdx],
           personality: "Noise/Percussion",
+          audc: timbreFor(chip, tracks[percIdx], "Noise/Percussion"),
         });
         slotIdx += 1;
       }
@@ -178,6 +186,7 @@
           track,
           channel: TIA_SLOTS[slotIdx],
           personality: mapping.personality,
+          audc: timbreFor(chip, track, mapping.personality, mapping),
         });
         slotIdx += 1;
         claimed.add(i);
@@ -195,6 +204,7 @@
     }
 
     function assignPokey(tracks) {
+      const chip = "POKEY";
       // POKEY ha 4 canali tutti melodici con timbro per-pattern (Pure/Buzz/Noise).
       // Strategia (4 slot, uno per priorita'):
       //  1. Bass track  → CH1 con personality "Smooth bass" (sara' Pure tone)
@@ -213,6 +223,7 @@
           track: tracks[bassIdx],
           channel: POKEY_SLOTS[slotIdx],
           personality: "Smooth bass",
+          audc: timbreFor(chip, tracks[bassIdx], "Smooth bass"),
         });
         slotIdx += 1;
       }
@@ -224,6 +235,7 @@
           track: tracks[percIdx],
           channel: POKEY_SLOTS[slotIdx],
           personality: "Noise/Percussion",
+          audc: timbreFor(chip, tracks[percIdx], "Noise/Percussion"),
         });
         slotIdx += 1;
       }
@@ -245,6 +257,7 @@
           track,
           channel: POKEY_SLOTS[slotIdx],
           personality: mapping.personality,
+          audc: timbreFor(chip, track, mapping.personality, mapping),
         });
         slotIdx += 1;
         claimed.add(i);
@@ -263,6 +276,21 @@
       }
 
       return "POKEY channels (CH1-CH4) already taken";
+    }
+
+    // Timbro (AUDC) proposto per la traccia. E' l'unica fonte: pannello di import
+    // e scrittura nella griglia leggono questo valore. Su NES non c'e' timbro.
+    function timbreFor(chip, track, personality, mapping = null) {
+      if (chip === "NES") {
+        return null;
+      }
+
+      if (chip === "POKEY" && personality === "Smooth bass") {
+        const median = computeMedianPitch(track.notes);
+        return median !== null && median < POKEY_PURE_MIN_MIDI ? 0xC0 : 0xA0;
+      }
+
+      return (mapping || getMapping(track.gmProgram, chip, isPercussionTrack(track))).dutyOrAudc;
     }
 
     function isPercussionTrack(track) {

@@ -7,6 +7,8 @@
 ; Patterns may have different step counts.
 
 SONG_BPM = 120
+SONG_FRAMES_PER_STEP_NTSC_FP = $077D   ; 8.8 fixed point
+SONG_FRAMES_PER_STEP_PAL_FP  = $063C
 SONG_FRAMES_PER_STEP_NTSC = 8   ; 60 Hz playback
 SONG_FRAMES_PER_STEP_PAL  = 6   ; 50 Hz playback
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -27,6 +27,7 @@
             <span class="chip-select-label">MIDI in</span>
             <select id="midi-device-select" class="chip-select"></select>
           </label>
+          <button id="new-button" type="button" class="hero-import" title="Start a new session">New</button>
           <button id="save-button" type="button" class="hero-import" title="Save (Ctrl+S)">Save</button>
           <button id="load-button" type="button" class="hero-import" title="Load (Ctrl+O)">Load</button>
           <input id="load-file-input" type="file" accept=".json,application/json" hidden />
@@ -69,7 +70,9 @@
                 <button id="stop-button" class="transport-button secondary" type="button">Stop</button>
                 <button id="loop-button" class="transport-button secondary" type="button" aria-pressed="false">Loop</button>
                 <button id="countdown-button" class="transport-button secondary" type="button" aria-pressed="false" title="4-beat metronome count-in before Play">Count-in</button>
-                <button id="clear-button" class="transport-button danger" type="button">Clear</button>
+                <button id="undo-button" class="transport-button secondary" type="button" title="Undo (Ctrl+Z)">Undo</button>
+                <button id="redo-button" class="transport-button secondary" type="button" title="Redo (Ctrl+Y)">Redo</button>
+                <button id="clear-button" class="transport-button danger" type="button" title="Clear the notes of the current pattern">Clear</button>
               </div>
             </div>
           </div>
@@ -129,7 +132,7 @@
       </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28/build/Midi.min.js"></script>
+    <script src="./vendor/tonejs-midi-2.0.28.js"></script>
     <script src="./frequencyEngine.js"></script>
     <script src="./gmMapping.js"></script>
     <script src="./quantizer.js"></script>
@@ -138,6 +141,12 @@
     <script src="./importTiming.js"></script>
     <script src="./trackAssigner.js"></script>
     <script src="./midiParser.js"></script>
+    <script src="./chipModel.js"></script>
+    <script src="./importWriter.js"></script>
+    <script src="./sessionFile.js"></script>
+    <script src="./exporters.js"></script>
+    <script src="./sequencer.js"></script>
+    <script src="./audioEngine.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

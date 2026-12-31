@@ -237,6 +237,25 @@ function makeTrack(name, gmProgram, isPercussion, pitches = []) {
   assert.equal(byChannel.pokey4.personality, "Soft square");
 }
 
+// 12b-bis) Timbro proposto: unico punto di verita' per pannello e griglia.
+{
+  const track = (gmProgram, pitch, isPercussion = false) => ({
+    gmProgram,
+    isPercussion,
+    notes: [{ pitch, startTick: 0, durationTicks: 10 }],
+  });
+  // Piano su TIA: Pure tone, come dice la tabella GM (prima usciva Buzz).
+  assert.equal(assignTracks([track(0, 60)], "TIA").assigned[0].audc, 12);
+  assert.equal(assignTracks([track(80, 60)], "TIA").assigned[0].audc, 1);
+  assert.equal(assignTracks([track(0, 36, true)], "TIA").assigned[0].audc, 8);
+  // Basso POKEY sotto B2: serve il Buzz; se ci arriva Pure tone resta pulito.
+  assert.equal(assignTracks([track(33, 36)], "POKEY").assigned[0].audc, 0xC0);
+  assert.equal(assignTracks([track(33, 50)], "POKEY").assigned[0].audc, 0xA0);
+  assert.equal(assignTracks([track(80, 72)], "POKEY").assigned[0].audc, 0xA0);
+  assert.equal(assignTracks([track(0, 36, true)], "POKEY").assigned[0].audc, 0x80);
+  assert.equal(assignTracks([track(0, 60)], "NES").assigned[0].audc, null);
+}
+
 // 12c) POKEY: solo 2 melodiche, niente bass/drums -> CH1, CH2 (riempimento ordinato).
 {
   const lead = makeTrack("Lead", 27, false, [60, 62]);

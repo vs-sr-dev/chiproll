@@ -18,11 +18,10 @@
     include "vcs.h"
     include "macro.h"
 
-; FRAMES_PER_STEP is read from the song's SONG_FRAMES_PER_STEP_NTSC symbol,
-; which ChipRoll emits in the TIA-native export based on the composition's
+; The step length is the song's SONG_FRAMES_PER_STEP_NTSC_FP symbol (8.8 fixed
+; point), which ChipRoll emits in the TIA-native export based on the composition's
 ; BPM. dasm resolves forward references across passes, so the symbol coming
 ; from song.asm (included further down) works here.
-FRAMES_PER_STEP equ SONG_FRAMES_PER_STEP_NTSC
 
 ; ----------------------------------------------------------------------------
 ; Zero-page state
@@ -30,7 +29,8 @@ FRAMES_PER_STEP equ SONG_FRAMES_PER_STEP_NTSC
     SEG.U Variables
     org $80
 
-FrameCounter        ds 1    ; counts down 0..FRAMES_PER_STEP-1
+FrameCounter        ds 1    ; frames left in the current step
+StepFraction        ds 1    ; fractional part of the step length, carried over
 MusicPtrLo          ds 1    ; current pointer into the pattern stream
 MusicPtrHi          ds 1
 OrderIndex          ds 1    ; index into song_order
@@ -141,7 +141,14 @@ NoVol1:
     RTS
 
 DoStep:
-    LDA #FRAMES_PER_STEP
+    ; Next step length = whole frames + carry from the accumulated fraction, so
+    ; the average tempo matches the BPM exactly (120 BPM alternates 7 and 8).
+    LDA StepFraction
+    CLC
+    ADC #<SONG_FRAMES_PER_STEP_NTSC_FP
+    STA StepFraction
+    LDA #>SONG_FRAMES_PER_STEP_NTSC_FP
+    ADC #0
     STA FrameCounter
 
     ; Stream 6 bytes -> TIA audio regs. AUDV0/AUDV1 go through OnsetCheck so

@@ -35,7 +35,7 @@ The Italian-language code comments throughout the modules are mostly Claude Code
 
 ## Third-party
 
-- [**@tonejs/midi**](https://github.com/Tonejs/Midi) (MIT) — MIDI file parsing, loaded via CDN. By Yotam Mann and contributors.
+- [**@tonejs/midi**](https://github.com/Tonejs/Midi) (MIT) — MIDI file parsing, bundled unmodified in `vendor/`. By Yotam Mann and contributors.
 
 ## License
 

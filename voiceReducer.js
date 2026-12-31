@@ -75,11 +75,17 @@
       return segments.map((segment) => {
         const note = stripInternalFields(segment.winner);
 
-        return {
+        const reduced = {
           ...note,
           startTick: segment.startTick,
           durationTicks: segment.endTick - segment.startTick,
         };
+        // La nota era gia' iniziata ed e' tornata in primo piano dopo un'altra:
+        // non e' un attacco scritto nel MIDI.
+        if (segment.startTick > note.startTick) {
+          reduced.resumed = true;
+        }
+        return reduced;
       });
     }
 

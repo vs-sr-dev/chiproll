@@ -74,7 +74,7 @@ this player — please file it.
 - `src/player.asm` — the 2600 player. ~160 lines with comments. Standard
   3-line VSYNC + 37-line VBLANK + 192-line kernel + 30-line overscan. Music
   ticks once per NTSC frame via `TickMusic`, advancing one step every
-  `FRAMES_PER_STEP` frames. Pattern length comes from `song_length_table`
+  `SONG_FRAMES_PER_STEP_NTSC_FP` frames (8.8 fixed point). Pattern length comes from `song_length_table`
   (the data ChipRoll already emits), so the player doesn't need any labels
   the export doesn't provide.
 - `src/song.asm` — placeholder ChipRoll-shaped data; replace with your own

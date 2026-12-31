@@ -45,16 +45,33 @@ assert.equal(tiaBuzzTable.entries[31].hz, 65);
 
 // POKEY: 3 timbres, clock fisso 64 kHz, AUDF 0-255 (256 entries).
 const pokeyPureTable = getPokeyFrequencyTable(0xA0);
-const pokeyBuzzTable = getPokeyFrequencyTable(0xE0);
+const pokeyBuzzTable = getPokeyFrequencyTable(0xC0);
 const pokeyNoiseTable = getPokeyFrequencyTable(0x80);
 assert.equal(POKEY_TIMBRE_OPTIONS.length, 3);
 assert.equal(POKEY_FREQUENCY_TABLES[0xA0].entries.length, 256);
 assert.equal(pokeyPureTable.entries[0].audf, 0);
 assert.equal(pokeyPureTable.entries[0].hz, 32000); // f = 64000 / (2 * (0+1))
 assert.equal(pokeyPureTable.entries[255].hz, 64000 / (2 * 256));
-// Tutti e 3 i timbres condividono la stessa formula clock (differiscono nel
-// synth audio e nell'AUDC scritto al chip, non nella frequenza).
-assert.equal(pokeyPureTable.entries[100].hz, pokeyBuzzTable.entries[100].hz);
+// Buzz = poly4 ($C0, non $E0 che sul chip e' un'altra onda pura): periodo di 15
+// campioni, e solo divisori coprimi con 15 per avere un timbro uniforme.
+assert.ok(POKEY_TIMBRE_OPTIONS.every((option) => option.audc !== 0xE0));
+assert.throws(() => getPokeyFrequencyTable(0xE0));
+assert.equal(pokeyBuzzTable.entries[0].hz, 64000 / 15);
+assert.ok(pokeyBuzzTable.entries.every((e) => (e.audf + 1) % 3 !== 0 && (e.audf + 1) % 5 !== 0));
+// Controprova dal circuito: campiono un LFSR a 4 bit ogni 28*(AUDF+1) cicli.
+{
+  const poly4 = [];
+  for (let i = 0, s = 0xF; i < 15; i += 1) {
+    poly4.push(s & 1);
+    s = (s >> 1) | ((((s >> 0) ^ (s >> 1)) & 1) << 3);
+  }
+  for (const { audf, hz } of pokeyBuzzTable.entries) {
+    const out = Array.from({ length: 30 }, (_, k) => poly4[(k * 28 * (audf + 1)) % 15]);
+    const period = [1, 3, 5, 15].find((p) => out.every((v, k) => k < p || v === out[k - p]));
+    assert.equal(period, 15, `AUDF ${audf}`);
+    assert.ok(Math.abs(hz - 64000 / (audf + 1) / period) < 1e-9);
+  }
+}
 assert.equal(pokeyPureTable.entries[100].hz, pokeyNoiseTable.entries[100].hz);
 
 // A4 (440 Hz) → AUDF nearest = round(64000 / (2 * 440)) - 1 = 72

@@ -15,8 +15,8 @@ solid colour — this is an audio "hello world", not a graphics demo.
   same-pitch notes are audibly distinct (the APU has no true envelope on
   Triangle, and the length counter needs the `$4015` enable bit latched
   before `$4003/$4007` will reload it on real hardware).
-- The export's `SONG_FRAMES_PER_STEP_NTSC` is honoured, so the cart tempo
-  matches the composition's BPM automatically.
+- The export's `SONG_FRAMES_PER_STEP_NTSC_FP` (8.8 fixed point) is honoured, so
+  the cart tempo matches the composition's BPM exactly.
 
 The demo song (`src/song.asm`) is hand-replaced after every export — you
 can paste the output of the **ca65 Assembly** button straight in, no
@@ -70,8 +70,8 @@ or this player — please file it.
 ## Files
 
 - `src/player.asm` — the NES player. ~290 lines with comments. Standard
-  reset + APU init + PPU warmup, then a vblank-driven loop that ticks the
-  song one step every `SONG_FRAMES_PER_STEP_NTSC` frames. Onset state is
+  reset + APU init + PPU warmup, then the NMI ticks the song once per
+  frame, one step every `SONG_FRAMES_PER_STEP_NTSC_FP` frames. Onset state is
   deferred by one frame for Pulse 1/2/Triangle to articulate cleanly.
 - `src/song.asm` — placeholder ChipRoll-shaped data; replace with your
   own export.

@@ -9,6 +9,8 @@
 ; against an export from before app.js was reloaded. The next ChipRoll export
 ; (after a browser refresh) will emit them natively.
 SONG_BPM = 80
+SONG_FRAMES_PER_STEP_NTSC_FP = $0B45   ; 8.8 fixed point
+SONG_FRAMES_PER_STEP_PAL_FP  = $0960
 SONG_FRAMES_PER_STEP_NTSC = 11
 SONG_FRAMES_PER_STEP_PAL  = 9
 

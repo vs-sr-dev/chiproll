@@ -166,13 +166,13 @@ assert.equal(getPersonalityLabel(40), "Soft square");
 assert.equal(getMapping(55, "TIA").dutyOrAudc, 12);
 assert.equal(getMapping(56, "TIA").dutyOrAudc, 1);
 
-// 13b) POKEY mapping: Sharp square -> Buzz ($E0), Smooth/Soft/Standard -> Pure tone ($A0),
+// 13b) POKEY mapping: melodici -> Pure tone ($A0),
 //      Noise/Percussion -> Noise ($80). Tutti i melodici escono come channelType "pokey",
 //      la percussione come "noise".
 assert.deepEqual(getMapping(0, "POKEY"), {
   personality: "Sharp square",
   channelType: "pokey",
-  dutyOrAudc: 0xE0,
+  dutyOrAudc: 0xA0,
 }); // Piano family -> Sharp -> Buzz
 assert.deepEqual(getMapping(34, "POKEY"), {
   personality: "Smooth bass",
@@ -182,7 +182,7 @@ assert.deepEqual(getMapping(34, "POKEY"), {
 assert.deepEqual(getMapping(56, "POKEY"), {
   personality: "Sharp square",
   channelType: "pokey",
-  dutyOrAudc: 0xE0,
+  dutyOrAudc: 0xA0,
 }); // Brass -> Sharp -> Buzz
 assert.deepEqual(getMapping(73, "POKEY"), {
   personality: "Soft square",

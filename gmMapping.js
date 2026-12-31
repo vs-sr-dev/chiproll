@@ -116,17 +116,15 @@
     }
 
     function buildPokeyConfig(personality) {
-      // POKEY timbres: $A0 = Pure tone, $E0 = Buzz, $80 = Noise.
-      // Mappiamo le personality "chip-agnostiche" sul timbro piu' coerente:
-      // - Smooth bass / Soft / Standard → Pure tone (clean, suoni "puliti")
-      // - Sharp square                    → Buzz (timbro brillante/aggressivo)
-      // - Noise/Percussion                → Noise (rumore via poly17)
-      // L'utente puo' sempre ridurre il timbro nell'UI per-pattern dopo l'import.
+      // POKEY timbres: $A0 = Pure tone, $C0 = Buzz, $80 = Noise.
+      // Le parti melodiche vanno tutte su Pure tone: il Buzz vero (poly4) e'
+      // poco intonato dal registro medio in su. Il Buzz serve invece ai bassi
+      // sotto B2, che Pure tone non raggiunge: lo decide trackAssigner, che
+      // conosce le altezze. L'utente puo' cambiare timbro nel pannello import.
       switch (personality) {
-        case "Sharp square":
-          return { personality, channelType: "pokey", dutyOrAudc: 0xE0 };
         case "Noise/Percussion":
           return { personality, channelType: "noise", dutyOrAudc: 0x80 };
+        case "Sharp square":
         case "Soft square":
         case "Standard square":
         case "Smooth bass":

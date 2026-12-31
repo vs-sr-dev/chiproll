@@ -21,8 +21,8 @@ ProSystem core). The display is a solid blue background — this is an audio
 - The song tables (`pokey_song_pattern_table`, `pokey_song_length_table`,
   `pokey_song_order`) drive playback end-to-end, with the `$FF` end marker
   handled correctly.
-- The export's `SONG_FRAMES_PER_STEP_NTSC` is honoured, so the cart tempo
-  matches the composition's BPM automatically.
+- The export's `SONG_FRAMES_PER_STEP_NTSC_FP` (8.8 fixed point) is honoured, so
+  the cart tempo matches the composition's BPM exactly.
 
 The placeholder song (`src/song.asm`) is hand-written to exercise pure
 tone on ch1 + buzz on ch2 + noise on ch3, so you can hear all three
@@ -115,7 +115,7 @@ player — please file it.
   Atari recommended startup (lock 7800 mode, clear MARIA control,
   initialise POKEY at $0450), then a 12-zone MARIA display list with
   DLI on the last zone → NMI handler ticks the song one step every
-  `SONG_FRAMES_PER_STEP_NTSC` frames. Eight POKEY register writes per
+  `SONG_FRAMES_PER_STEP_NTSC_FP` frames. Eight POKEY register writes per
   step come straight from `(MusicPtrLo),Y` so the export's byte layout
   maps 1-to-1 onto the hardware; the 9th byte (onset bitmask) gates a
   one-frame `AUDC=$00` re-trigger on each new onset.

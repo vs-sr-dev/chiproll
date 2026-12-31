@@ -24,7 +24,6 @@
   const importButton = document.getElementById("import-button");
   const midiDeviceWrap = document.getElementById("midi-device-wrap");
   const midiDeviceSelect = document.getElementById("midi-device-select");
-  const SESSION_FILE_VERSION = 1;
   const importOverlay = document.getElementById("import-overlay");
   const importClose = document.getElementById("import-close");
   const importDropZone = document.getElementById("import-drop-zone");
@@ -38,48 +37,45 @@
   const importUnassignedList = document.getElementById("import-unassigned");
   const importCancel = document.getElementById("import-cancel");
   const importConfirm = document.getElementById("import-confirm");
-  const {
-    TIA_TIMBRE_OPTIONS,
-    POKEY_TIMBRE_OPTIONS,
-    getNearestNote,
-    getNearestPokeyNote,
-    getTiaFrequencyTable,
-  } = window.FrequencyEngine;
+  const newButton = document.getElementById("new-button");
+  const undoButton = document.getElementById("undo-button");
+  const redoButton = document.getElementById("redo-button");
   const { parseMidi } = window.MidiParser;
   const { quantizeTrack } = window.Quantizer;
   const { reduceTrack } = window.VoiceReducer;
-  const { splitNotesIntoChunks } = window.NoteSplitter;
   const { computeImportTimingAdjustment } = window.ImportTiming;
-  const { PERSONALITIES, getGmFamily } = window.GmMapping;
+  const { getGmFamily } = window.GmMapping;
   const { assignTracks } = window.TrackAssigner;
+  const { writeImport } = window.ImportWriter;
+  const { serializeSession, parseSession, createHistory } = window.SessionFile;
+  const { createSequencer } = window.Sequencer;
+  const exporters = window.Exporters;
+  const {
+    BPM_MAX,
+    BPM_MIN,
+    CHANNELS,
+    STEP_COUNT_OPTIONS,
+    channelIdsForChip,
+    channelsForPattern,
+    createEmptyPattern,
+    createEntry,
+    getEntryAt,
+    isTied,
+    isValidAudc,
+    midiToHz,
+    noiseSpec,
+    runLengthAt,
+    setEntry,
+    timbreOptionsForChip,
+  } = window.ChipModel;
+  const audio = window.AudioEngine.createAudioEngine();
   const VOICE_STRATEGIES = ["highest", "lowest", "last"];
-  const NES_CHANNEL_LABELS = {
-    pulse1: "Pulse 1",
-    pulse2: "Pulse 2",
-    triangle: "Triangle",
-    noise: "Noise",
-  };
-  const TIA_CHANNEL_LABELS = {
-    tia1: "TIA Ch.1",
-    tia2: "TIA Ch.2",
-  };
-  const POKEY_CHANNEL_LABELS = {
-    pokey1: "POKEY Ch.1",
-    pokey2: "POKEY Ch.2",
-    pokey3: "POKEY Ch.3",
-    pokey4: "POKEY Ch.4",
-  };
-  const STEP_COUNT_OPTIONS = [8, 16, 32];
-  const BPM_MIN = 40;
-  const BPM_MAX = 300;
   const PREVIEW_DURATION_SECONDS = 0.15;
-  const ATTACK_SECONDS = 0.005;
-  const RELEASE_SECONDS = 0.05;
   const CHIP_OPTIONS = {
     NES: {
       heroTitle: "ChipRoll - NES / Famicom",
       heroCopy:
-        "Four separate NES channels, 16 steps and instant playback. Pulse 1 / Pulse 2 / Triangle are pitched; Noise is percussive.",
+        "Four separate NES channels, 8 to 32 steps per pattern and instant playback. Pulse 1 / Pulse 2 / Triangle are pitched; Noise is percussive.",
       heroChip: "NES / Famicom",
       panelTitle: "Pulse 1 / Pulse 2 / Triangle / Noise",
     },
@@ -93,74 +89,11 @@
     POKEY: {
       heroTitle: "ChipRoll - Atari POKEY",
       heroCopy:
-        "Four POKEY channels across 5 octaves (B2-B7). Each channel has a per-pattern timbre (Pure tone / Buzz / Noise) — to switch timbre on the same channel mid-song, use a separate pattern.",
+        "Four POKEY channels: Pure tone and Noise cover B2-B7, Buzz covers the basses (C1-C6). Each channel has a per-pattern timbre (Pure tone / Buzz / Noise) — to switch timbre on the same channel mid-song, use a separate pattern.",
       heroChip: "Atari POKEY",
       panelTitle: "POKEY Ch.1 / Ch.2 / Ch.3 / Ch.4",
     },
   };
-  const NES_CHANNEL_DEFS = [
-    {
-      id: "pulse1",
-      name: "Pulse 1",
-      chip: "NES_PULSE",
-      profile: "NES",
-      kind: "pitched",
-      waveform: "square",
-      laneClass: "pulse",
-      rowLabel: "Note / Step",
-      supportsIntonation: true,
-      rows: buildNoteRange("C2", "C7"),
-    },
-    {
-      id: "pulse2",
-      name: "Pulse 2",
-      chip: "NES_PULSE",
-      profile: "NES",
-      kind: "pitched",
-      waveform: "square",
-      laneClass: "pulse",
-      rowLabel: "Note / Step",
-      supportsIntonation: true,
-      rows: buildNoteRange("C2", "C7"),
-    },
-    {
-      id: "triangle",
-      name: "Triangle",
-      chip: "NES_TRIANGLE",
-      profile: "NES",
-      kind: "pitched",
-      waveform: "triangle",
-      laneClass: "triangle",
-      rowLabel: "Note / Step",
-      supportsIntonation: true,
-      rows: buildNoteRange("C1", "C6"),
-    },
-    {
-      id: "noise",
-      name: "Noise",
-      chip: "NES_NOISE",
-      profile: "NES",
-      kind: "noise",
-      waveform: "noise",
-      laneClass: "noise",
-      rowLabel: "Level / Step",
-      supportsIntonation: false,
-      rows: buildNoiseRows(),
-    },
-  ];
-  const TIA_CHANNEL_DEFS = [
-    { id: "tia1", name: "TIA Ch.1", profile: "TIA" },
-    { id: "tia2", name: "TIA Ch.2", profile: "TIA" },
-  ];
-  // POKEY: 4 canali con stesso range musicale (clock fisso 64 kHz su tutti).
-  // rows e' pre-calcolato qui (note continue, NES-style) — il timbre cambia
-  // solo come l'audio synth e il chip interpretano AUDC, non i pitch.
-  const POKEY_CHANNEL_DEFS = [
-    { id: "pokey1", name: "POKEY Ch.1", profile: "POKEY", rows: buildNoteRange("C2", "C7") },
-    { id: "pokey2", name: "POKEY Ch.2", profile: "POKEY", rows: buildNoteRange("C2", "C7") },
-    { id: "pokey3", name: "POKEY Ch.3", profile: "POKEY", rows: buildNoteRange("C2", "C7") },
-    { id: "pokey4", name: "POKEY Ch.4", profile: "POKEY", rows: buildNoteRange("C2", "C7") },
-  ];
   // Pattern-aware state (Step 1 del refactor patterns/song).
   // - patterns: dict { [id]: Pattern }, dove Pattern = { id, label, stepCount, channels: { [id]: { notes: Map, audc? } } }
   // - channelGlobals: mixer state (muted/solo/collapsed) trasversale a tutti i pattern.
@@ -169,7 +102,6 @@
   // - currentPatternId / transportMode: stato di edit/playback, salvati nel JSON.
   const appState = {
     activeChip: "NES",
-    tiaRowsByAudc: {},
     bpm: 120,
     loop: false,
     countdown: false,
@@ -318,13 +250,22 @@
     input.setAttribute("aria-label", `Rename ${pattern.id}`);
     input.maxLength = 32;
 
+    // Togliere l'input dal DOM scatena un blur: il flag evita il doppio commit.
+    let done = false;
     const commit = () => {
+      if (done) {
+        return;
+      }
+      done = true;
       const value = input.value.trim();
       pattern.label = value === "" ? null : value;
       editingPatternLabelId = null;
       renderPatternRack();
+      renderSongLane();
+      commitChange();
     };
     const cancel = () => {
+      done = true;
       editingPatternLabelId = null;
       renderPatternRack();
     };
@@ -513,7 +454,8 @@
         return;
       }
       appState.song.splice(targetIndex, 0, rackPatternId);
-      render();
+      renderSongLane();
+      commitChange();
       return;
     }
     const reorderRaw = event.dataTransfer.getData(SONG_DRAG_REORDER_MIME);
@@ -531,7 +473,8 @@
     const [moved] = appState.song.splice(fromIndex, 1);
     const adjustedTarget = targetIndex > fromIndex ? targetIndex - 1 : targetIndex;
     appState.song.splice(adjustedTarget, 0, moved);
-    render();
+    renderSongLane();
+    commitChange();
   }
 
   function removeSongEntryAt(index) {
@@ -539,7 +482,8 @@
       return;
     }
     appState.song.splice(index, 1);
-    render();
+    renderSongLane();
+    commitChange();
   }
 
   function switchPattern(id) {
@@ -565,6 +509,7 @@
     stopPlayback();
     appState.currentPatternId = newId;
     render();
+    commitChange();
   }
 
   function duplicatePattern(sourceId) {
@@ -609,6 +554,7 @@
     stopPlayback();
     appState.currentPatternId = newId;
     render();
+    commitChange();
   }
 
   function goToAdjacentPattern(direction) {
@@ -642,16 +588,19 @@
       }
     }
 
+    // Il pattern potrebbe essere in coda di riproduzione: senza lo stop, la
+    // vista finiva per seguirne uno che non esiste piu' e la griglia spariva.
+    stopPlayback();
     appState.song = appState.song.filter((pid) => pid !== id);
     appState.patternOrder = appState.patternOrder.filter((pid) => pid !== id);
     delete appState.patterns[id];
 
     if (appState.currentPatternId === id) {
       appState.currentPatternId = appState.patternOrder[0];
-      stopPlayback();
     }
 
     render();
+    commitChange();
   }
   const DEFAULT_IMPORT_PATTERN_LENGTH = 32;
   const VALID_IMPORT_PATTERN_LENGTHS = new Set([8, 16, 32]);
@@ -662,22 +611,27 @@
     voiceStrategy: "highest",
     patternLength: DEFAULT_IMPORT_PATTERN_LENGTH,
   };
-  let audioContext = null;
-  let cachedNoiseBuffer = null;
   let isPlaying = false;
-  let playbackCleanupTimerId = null;
-  let playheadTimerIds = [];
+  // Cresce a ogni Play/Stop: un avvio rimasto in attesa dell'audio si accorge di
+  // essere stato superato (due Play rapidi raddoppiavano tutte le voci).
+  let transportToken = 0;
+  const AUTOSAVE_KEY = "chiproll.autosave";
+  const history = createHistory();
+  let autosaveTimerId = null;
+  let autosaveWorks = true;
+  let hasUnsavedChanges = false;
   let activeStep = null;
   let activeSongIndex = null;
-  let copiedExportId = null;
-  let copiedExportTimerId = null;
   let dragState = null;
   let suppressNextClick = false;
   const DRAG_THRESHOLD_PX = 4;
   const dragPreviewCells = new Set();
-  const activeVoices = new Set();
+  // Lane renderizzate: sezione e celle per colonna, per spostare la barra del
+  // playhead senza ricostruire la griglia.
+  const lanes = new Map();
 
   resetChannelsForChip("NES");
+  const restoredSession = restoreAutosave();
 
   playButton.addEventListener("click", () => {
     void startPlayback();
@@ -714,6 +668,9 @@
 
   saveButton.addEventListener("click", handleSaveSession);
   loadButton.addEventListener("click", () => loadFileInput.click());
+  newButton.addEventListener("click", handleNewSession);
+  undoButton.addEventListener("click", () => applyHistory(history.undo()));
+  redoButton.addEventListener("click", () => applyHistory(history.redo()));
   loadFileInput.addEventListener("change", (event) => {
     void handleLoadFileSelected(event);
   });
@@ -728,9 +685,6 @@
   importDropZone.addEventListener("click", () => importFileInput.click());
   importDropZone.addEventListener("dragover", handleDragOver);
   importDropZone.addEventListener("dragleave", handleDragLeave);
-  importDropZone.addEventListener("drop", (event) => {
-    void handleFileDrop(event);
-  });
   voiceStrategySelect.addEventListener("change", (event) => {
     handleVoiceStrategyChange(event.target.value);
   });
@@ -739,7 +693,34 @@
   });
 
   chipSelect.addEventListener("change", (event) => {
-    void handleChipChange(event.target.value);
+    handleChipChange(event.target.value);
+  });
+
+  // Un file lasciato fuori dal riquadro verrebbe aperto dal browser al posto
+  // dell'app: lo prendiamo ovunque cada.
+  document.addEventListener("dragover", (event) => {
+    if (isFileDrag(event)) {
+      event.preventDefault();
+    }
+  });
+  document.addEventListener("drop", (event) => {
+    if (isFileDrag(event)) {
+      event.preventDefault();
+      importDropZone.classList.remove("dragging");
+      void handleDroppedFile(event.dataTransfer.files[0]);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    // In background i timer rallentano: allargo subito la finestra programmata.
+    sequencer.tick();
+  });
+  window.addEventListener("pagehide", saveAutosave);
+  window.addEventListener("beforeunload", (event) => {
+    saveAutosave();
+    if (!autosaveWorks && hasUnsavedChanges && isSessionDirty()) {
+      event.preventDefault();
+    }
   });
 
   document.addEventListener("keydown", (event) => {
@@ -766,7 +747,7 @@
       const moved = dragState.startStep !== dragState.currentStep;
       if (moved) {
         suppressClickBriefly();
-        void finalizeDragCreate();
+        finalizeDragCreate();
       } else {
         // Threshold attraversata ma cella invariata (wobble): cleanup e lascio
         // che il click handler faccia il toggleCell come per un single-click.
@@ -796,39 +777,19 @@
     }, 0);
   }
 
-  chipSelect.value = appState.activeChip;
-  bpmInput.value = String(appState.bpm);
-  stepCountSelect.value = String(currentStepCount());
-  updateTransportState();
-  updateLoopButtonVisual();
-  updateCountdownButtonVisual();
-  updateTransportModeVisual();
-  render();
-  void initMidi();
-
-  window.ChipRoll = window.ChipRoll || {};
-  window.ChipRoll.parseMidi = parseMidi;
-  window.ChipRoll.runImportPipeline = runImportPipeline;
-  window.ChipRoll.applyImportToPianoRoll = applyImportToPianoRoll;
-  window.ChipRoll.readFileAsArrayBuffer = readFileAsArrayBuffer;
-  window.ChipRoll.openImportPanel = openImportPanel;
-  window.ChipRoll.getImportSession = () => ({
-    parsedSong: importSession.parsedSong,
-    result: importSession.result,
-    overrides: Object.fromEntries(importSession.overrides),
-    voiceStrategy: importSession.voiceStrategy,
-    patternLength: importSession.patternLength,
-  });
-
   function render() {
     // stepCount e' per-pattern: switchando pattern, il select del transport
     // riflette il valore del nuovo pattern attivo.
     stepCountSelect.value = String(currentStepCount());
 
-    renderPatternRack();
+    // Mentre si rinomina, il rack resta com'e': ricostruirlo chiuderebbe l'input.
+    if (editingPatternLabelId === null || !patternRackRoot.querySelector("input")) {
+      renderPatternRack();
+    }
     renderSongLane();
 
     root.innerHTML = "";
+    lanes.clear();
     updateHeaderCopy();
 
     const channelsStack = document.createElement("div");
@@ -840,6 +801,37 @@
 
     root.appendChild(channelsStack);
     root.appendChild(renderExportSection());
+  }
+
+  // Ridisegna un solo canale: e' il costo di quasi tutte le modifiche.
+  function renderLane(channelId) {
+    const previous = lanes.get(channelId);
+    const channel = getCurrentChannels().find((item) => item.id === channelId);
+    if (!previous || !channel) {
+      render();
+      return;
+    }
+    const scrollTop = previous.element.querySelector(".roll-layout")?.scrollTop ?? 0;
+    previous.element.replaceWith(renderChannel(channel));
+    const layout = lanes.get(channelId).element.querySelector(".roll-layout");
+    if (layout) {
+      layout.scrollTop = scrollTop;
+    }
+  }
+
+  function setActiveStep(step) {
+    if (step === activeStep) {
+      return;
+    }
+    for (const { columns } of lanes.values()) {
+      if (activeStep !== null) {
+        columns[activeStep]?.forEach((cell) => cell.classList.remove("playing"));
+      }
+      if (step !== null) {
+        columns[step]?.forEach((cell) => cell.classList.add("playing"));
+      }
+    }
+    activeStep = step;
   }
 
   function updateHeaderCopy() {
@@ -854,6 +846,7 @@
     const data = channelData(channel.id);
     const mixer = channelMixer(channel.id);
     const lane = document.createElement("section");
+    lanes.set(channel.id, { element: lane, columns: [] });
     lane.className = `channel-lane lane-${channel.laneClass} ${mixer.collapsed ? "collapsed" : ""}`.trim();
 
     const laneHeader = document.createElement("div");
@@ -999,6 +992,15 @@
     return summary;
   }
 
+  const EXPORTS = {
+    NES: [
+      ["famitracker", "FamiTracker Text", exporters.buildFamiTrackerText],
+      ["ca65", "ca65 Assembly", exporters.buildCa65Assembly],
+    ],
+    TIA: [["tia-ca65", "TIA-native ca65", exporters.buildTiaCa65Assembly]],
+    POKEY: [["pokey-ca65", "POKEY-native ca65", exporters.buildPokeyCa65Assembly]],
+  };
+
   function renderExportSection() {
     const section = document.createElement("section");
     section.className = "export-section";
@@ -1027,57 +1029,29 @@
 
     const buttons = document.createElement("div");
     buttons.className = "export-buttons";
+    const entries = [
+      ...EXPORTS[appState.activeChip],
+      ["json", "Generic JSON", exporters.buildGenericSessionJson],
+    ];
 
-    if (appState.activeChip === "NES") {
-      buttons.appendChild(
-        renderExportButton("FamiTracker Text", "famitracker", async () => {
-          await copyExportText("famitracker", buildFamiTrackerText());
-        }),
-      );
-      buttons.appendChild(
-        renderExportButton("ca65 Assembly", "ca65", async () => {
-          await copyExportText("ca65", buildCa65Assembly());
-        }),
-      );
-    } else if (appState.activeChip === "TIA") {
-      buttons.appendChild(
-        renderExportButton("TIA-native ca65", "tia-ca65", async () => {
-          await copyExportText("tia-ca65", buildTiaCa65Assembly());
-        }),
-      );
-    } else if (appState.activeChip === "POKEY") {
-      buttons.appendChild(
-        renderExportButton("POKEY-native ca65", "pokey-ca65", async () => {
-          await copyExportText("pokey-ca65", buildPokeyCa65Assembly());
-        }),
-      );
+    for (const [id, name, build] of entries) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "transport-button export-button";
+      button.textContent = name;
+      button.addEventListener("click", () => {
+        void runExport(button, name, build);
+      });
+      button.dataset.exportId = id;
+      buttons.appendChild(button);
     }
-
-    buttons.appendChild(
-      renderExportButton("Generic JSON", "json", async () => {
-        await copyExportText("json", buildGenericSessionJson());
-      }),
-    );
 
     section.appendChild(buttons);
     return section;
   }
 
-  function renderExportButton(label, exportId, onClick) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "transport-button export-button";
-    button.textContent = copiedExportId === exportId ? "Copied!" : label;
-    button.addEventListener("click", () => {
-      void onClick();
-    });
-    return button;
-  }
-
   function renderTimbreSelect(channel, data) {
-    const isPokey = channel.profile === "POKEY";
-    const options = isPokey ? POKEY_TIMBRE_OPTIONS : TIA_TIMBRE_OPTIONS;
-    const onChange = isPokey ? changePokeyTimbre : changeTiaTimbre;
+    const options = timbreOptionsForChip(channel.profile);
 
     const wrapper = document.createElement("label");
     wrapper.className = "timbre-select-wrap";
@@ -1090,7 +1064,7 @@
     select.className = "timbre-select";
     select.setAttribute("data-channel-id", channel.id);
     select.addEventListener("change", (event) => {
-      onChange(channel.id, Number(event.target.value));
+      changeTimbre(channel.id, Number(event.target.value));
     });
 
     for (const option of options) {
@@ -1112,6 +1086,7 @@
     layout.className = "roll-layout";
 
     const stepCount = currentStepCount();
+    const { columns } = lanes.get(channel.id);
     const grid = document.createElement("div");
     grid.className = "roll-grid";
     grid.style.gridTemplateColumns = `88px repeat(${stepCount}, minmax(0, 1fr))`;
@@ -1178,13 +1153,14 @@
             suppressNextClick = false;
             return;
           }
-          void toggleCell(channel, row, step);
+          toggleCell(channel, row, step);
         });
 
         if (occupied) {
           cell.appendChild(renderCellContent(channel, occupied, continuesLeft, continuesRight));
         }
 
+        (columns[step] ||= []).push(cell);
         grid.appendChild(cell);
       }
     }
@@ -1219,60 +1195,25 @@
     return notePill;
   }
 
-  async function toggleCell(channel, row, step) {
+  function toggleCell(channel, row, step) {
     const data = channelData(channel.id);
     const key = `${row.id}:${step}`;
 
     if (data.notes.has(key)) {
       data.notes.delete(key);
-      console.log(`[ChipRoll] Note removed: ${channel.name} / ${row.label} @ step ${step + 1}`);
-      render();
+      renderLane(channel.id);
+      commitChange();
       return;
     }
 
-    clearChannelStep(channel.id, step);
-    const entry = createEntryForCell(channel, row, step);
-    entry.isContinuation = false;
-    data.notes.set(key, entry);
+    const entry = createEntry(channel, row, step);
+    setEntry(data, entry);
 
-    console.log(`[ChipRoll] Note inserted: ${channel.name} / ${row.label} @ step ${step + 1}`, entry);
-    await previewChannelEntry(channel, entry);
-    render();
-  }
-
-  function createEntryForCell(channel, row, step) {
-    const entry = {
-      step,
-      rowId: row.id,
-      noteName: row.label,
-      waveform: channel.waveform,
-      audc: channel.audc,
-    };
-
-    if (channel.profile === "TIA") {
-      entry.hz = row.outputHz;
-      entry.targetHz = row.targetHz;
-      entry.registro = row.audf;
-
-      if (channel.supportsIntonation) {
-        entry.nearest = createRowIntonation(row.outputHz, row.targetHz);
-      }
-    } else if (channel.profile === "POKEY") {
-      entry.hz = row.hz;
-      entry.targetHz = row.hz;
-      entry.nearest = getNearestPokeyNote(row.hz, channel.audc);
-      entry.registro = entry.nearest.valore_registro;
-    } else if (channel.kind === "noise") {
-      entry.hz = row.hz;
-      entry.registro = row.noiseIndex ?? 0;
-    } else {
-      entry.hz = row.hz;
-      entry.targetHz = row.hz;
-      entry.nearest = getNearestNote(row.hz, channel.chip);
-      entry.registro = entry.nearest.valore_registro;
-    }
-
-    return entry;
+    // Prima la griglia, poi il suono: se l'audio tarda a sbloccarsi la nota
+    // sarebbe gia' nei dati ma non a schermo.
+    renderLane(channel.id);
+    commitChange();
+    previewChannelEntry(channel, entry);
   }
 
   function handleCellMouseDown(event, channel, row, step, isOccupied) {
@@ -1468,7 +1409,7 @@
     return { startStep: runStart, endStep: runEnd };
   }
 
-  async function finalizeDragCreate() {
+  function finalizeDragCreate() {
     if (!dragState || dragState.mode !== "create") {
       return;
     }
@@ -1481,166 +1422,125 @@
     cleanupDragPreviewVisuals();
     dragState = null;
 
-    if (minStep === maxStep) {
-      return;
-    }
-
     let firstInsertedEntry = null;
-    let insertedCount = 0;
     let lastInsertedStep = -2;
 
     for (let s = minStep; s <= maxStep; s += 1) {
-      const cellKey = `${row.id}:${s}`;
-
-      if (data.notes.has(cellKey)) {
+      if (data.notes.has(`${row.id}:${s}`)) {
         continue;
       }
 
-      clearChannelStep(channelId, s);
-      const entry = createEntryForCell(channel, row, s);
-      entry.isContinuation = lastInsertedStep === s - 1;
-      data.notes.set(cellKey, entry);
-      insertedCount += 1;
+      const entry = createEntry(channel, row, s, lastInsertedStep === s - 1);
+      setEntry(data, entry);
       lastInsertedStep = s;
-
-      if (!firstInsertedEntry) {
-        firstInsertedEntry = entry;
-      }
+      firstInsertedEntry ||= entry;
     }
+
+    renderLane(channelId);
 
     if (firstInsertedEntry) {
-      console.log(
-        `[ChipRoll] Drag create: ${insertedCount} notes on ${channel.name} / ${row.label} (steps ${minStep + 1}..${maxStep + 1})`,
-      );
-      await previewChannelEntry(channel, firstInsertedEntry);
+      commitChange();
+      previewChannelEntry(channel, firstInsertedEntry);
     }
-
-    render();
   }
 
   function finalizeMoveBlock() {
-    if (!dragState || dragState.mode !== "move-block" || !dragState.blockSpan) {
-      cleanupDragPreviewVisuals();
-      dragState = null;
-      return;
-    }
-
-    const { channel, channelId, rowId, blockSpan, startStep, hoverStep } = dragState;
+    const { channelId, rowId, blockSpan, startStep, hoverStep } = dragState;
     const data = channelData(channelId);
     const offset = hoverStep - startStep;
 
     cleanupDragPreviewVisuals();
     dragState = null;
 
-    if (offset === 0) {
-      render();
-      return;
-    }
-
     const newStart = blockSpan.startStep + offset;
     const newEnd = blockSpan.endStep + offset;
-
-    if (newStart < 0 || newEnd >= currentStepCount()) {
-      console.log("[ChipRoll] Move-block blocked: out of grid.");
-      render();
+    if (offset === 0 || newStart < 0 || newEnd >= currentStepCount()) {
       return;
     }
 
-    // Cattura entry source con offset relativo, poi cancella source.
+    // Prima tolgo tutta la nota, poi la riscrivo: le celle di arrivo possono
+    // sovrapporsi a quelle di partenza.
     const captured = [];
     for (let s = blockSpan.startStep; s <= blockSpan.endStep; s += 1) {
-      const e = data.notes.get(`${rowId}:${s}`);
-      if (e) {
-        captured.push({ relStep: s - blockSpan.startStep, entry: e });
-      }
+      captured.push(data.notes.get(`${rowId}:${s}`));
       data.notes.delete(`${rowId}:${s}`);
     }
-
-    // Per ogni nuova posizione: clearChannelStep prima del set (stesso pattern di
-    // toggleCell). Cosi' qualsiasi nota su altre righe (o stessa riga fuori dal
-    // source range) viene sovrascritta silenziosamente, preservando l'invariante
-    // canale-monofonico-per-step.
-    let overwrittenCount = 0;
-    for (const { relStep, entry } of captured) {
-      const newStep = newStart + relStep;
-      if (getEntryForStep(channelId, newStep)) {
-        overwrittenCount += 1;
-      }
-      clearChannelStep(channelId, newStep);
-      data.notes.set(`${rowId}:${newStep}`, { ...entry, step: newStep });
+    for (const entry of captured) {
+      setEntry(data, { ...entry, step: entry.step + offset });
     }
 
-    console.log(
-      `[ChipRoll] Move-block: ${channel.name} / ${rowId} steps ${blockSpan.startStep + 1}..${blockSpan.endStep + 1} -> ${newStart + 1}..${newEnd + 1}` +
-        (overwrittenCount > 0 ? ` (${overwrittenCount} pre-existing cell${overwrittenCount === 1 ? "" : "s"} overwritten)` : ""),
-    );
-    render();
+    renderLane(channelId);
+    commitChange();
   }
 
   function finalizeMovePitch() {
-    if (!dragState || dragState.mode !== "move-pitch" || !dragState.blockSpan) {
-      cleanupDragPreviewVisuals();
-      dragState = null;
-      return;
-    }
-
-    const { channel, channelId, row, rowId, blockSpan, targetRowId, targetRow } = dragState;
+    const { channel, channelId, rowId, blockSpan, targetRowId, targetRow } = dragState;
     const data = channelData(channelId);
 
     cleanupDragPreviewVisuals();
     dragState = null;
 
     if (targetRowId === rowId) {
-      render();
       return;
     }
 
-    // Catturo solo il pattern di isContinuation (l'hz/registro/nearest cambiano
-    // perche' la riga e' diversa: vanno ricreati). Cancello la source row.
-    const continuationPattern = [];
-    for (let s = blockSpan.startStep; s <= blockSpan.endStep; s += 1) {
-      const e = data.notes.get(`${rowId}:${s}`);
-      continuationPattern.push(e?.isContinuation === true);
-      data.notes.delete(`${rowId}:${s}`);
-    }
-
-    // Scrivo target row con clearChannelStep (per coerenza con toggleCell).
-    // Sotto l'invariante monofonica gli step sono gia' vuoti dopo la delete del source,
-    // quindi il clear non rimuove nulla; resta come safety net contro regressioni.
     let firstEntry = null;
-    for (let i = 0; i < continuationPattern.length; i += 1) {
-      const step = blockSpan.startStep + i;
-      clearChannelStep(channelId, step);
-      const newEntry = createEntryForCell(channel, targetRow, step);
-      newEntry.isContinuation = continuationPattern[i];
-      data.notes.set(`${targetRowId}:${step}`, newEntry);
-      if (!firstEntry) firstEntry = newEntry;
+    for (let s = blockSpan.startStep; s <= blockSpan.endStep; s += 1) {
+      const previous = data.notes.get(`${rowId}:${s}`);
+      // Riga diversa = frequenza e registro diversi: l'entry va ricreata.
+      const entry = createEntry(channel, targetRow, s, previous?.isContinuation === true);
+      setEntry(data, entry);
+      firstEntry ||= entry;
     }
 
-    console.log(
-      `[ChipRoll] Move-pitch: ${channel.name} row ${row.label} -> ${targetRow.label} (steps ${blockSpan.startStep + 1}..${blockSpan.endStep + 1})`,
-    );
-    render();
-
-    if (firstEntry) {
-      void previewChannelEntry(channel, firstEntry);
-    }
+    renderLane(channelId);
+    commitChange();
+    previewChannelEntry(channel, firstEntry);
   }
 
-  async function previewChannelEntry(channel, entry) {
+  function voiceSpec(channel, entry) {
+    return {
+      waveform: channel.waveform,
+      hz: entry.hz,
+      noise: channel.waveform === "noise" ? noiseSpec(channel, entry) : null,
+    };
+  }
+
+  function previewChannelEntry(channel, entry) {
     if (!isChannelAudible(channel.id)) {
       return;
     }
 
-    if (!isFinitePositive(entry.hz)) {
-      console.warn("[ChipRoll] Preview skipped: invalid frequency", { channel, entry });
-      return;
-    }
-
-    const context = await ensureAudioContext();
-    const startTime = context.currentTime;
-    schedulePlaybackVoice(context, channel.waveform, entry.hz, startTime, PREVIEW_DURATION_SECONDS);
+    audio
+      .ensureContext()
+      .then((context) => {
+        audio.playVoice(null, voiceSpec(channel, entry), context.currentTime, PREVIEW_DURATION_SECONDS);
+      })
+      .catch((error) => console.warn("[ChipRoll] Preview skipped", error));
   }
+
+  // === Transport ============================================================
+  // Il sequencer decide cosa suona e quando; qui ci sono orologio, voci e vista.
+
+  const SCHEDULER_INTERVAL_MS = 25;
+  const LOOKAHEAD_SECONDS = 0.15;
+  // In background il browser concede circa un tick al secondo.
+  const HIDDEN_LOOKAHEAD_SECONDS = 1.5;
+  let schedulerTimerId = null;
+  let visualQueue = [];
+
+  const sequencer = createSequencer({
+    now: () => audio.currentTime(),
+    lookahead: () => (document.hidden ? HIDDEN_LOOKAHEAD_SECONDS : LOOKAHEAD_SECONDS),
+    stepSeconds: getStepDurationSeconds,
+    getPlaylist: () => (appState.transportMode === "song"
+      ? appState.song.map((patternId, songIndex) => ({ patternId, songIndex }))
+      : [{ patternId: appState.currentPatternId, songIndex: null }]),
+    getPattern: (patternId) => appState.patterns[patternId],
+    isLooping: () => appState.loop,
+    onStep: scheduleStep,
+    onEnd: finishPlayback,
+  });
 
   async function startPlayback() {
     if (appState.transportMode === "song" && appState.song.length === 0) {
@@ -1649,502 +1549,128 @@
     }
 
     stopPlayback();
+    transportToken += 1;
+    const token = transportToken;
 
-    const context = await ensureAudioContext();
+    const context = await audio.ensureContext();
+    if (token !== transportToken) {
+      return;
+    }
+
     isPlaying = true;
     updateTransportState();
+    updateChannelGains();
 
-    const schedulerOffsetSeconds = 0.03;
-    let startTime = context.currentTime + schedulerOffsetSeconds;
+    let startTime = context.currentTime + 0.03;
 
     if (appState.countdown) {
-      // 4-beat count-in al BPM corrente. Il transport e' gia' isPlaying=true,
-      // quindi Stop durante il count-in cancella sia i click che il playback
-      // schedulato dopo (entrambi passano per stopAllActiveVoices + clearPlaybackTimers).
+      // 4 beat di count-in. Il transport e' gia' attivo, quindi Stop li cancella.
       const beatDurationSeconds = 60 / appState.bpm;
       for (let i = 0; i < 4; i += 1) {
-        scheduleMetronomeClick(context, startTime + i * beatDurationSeconds, i === 0);
+        audio.playClick(startTime + i * beatDurationSeconds, i === 0);
       }
       startTime += 4 * beatDurationSeconds;
     }
 
-    if (appState.transportMode === "song") {
-      scheduleSongCycle(context, startTime);
-    } else {
-      schedulePatternModeCycle(context, startTime);
-    }
+    schedulerTimerId = window.setInterval(() => {
+      sequencer.tick();
+      flushVisualQueue();
+    }, SCHEDULER_INTERVAL_MS);
+    sequencer.start(startTime);
   }
 
-  // Click metronomo per il count-in (4 beat). Il primo beat e' "accentato"
-  // (frequenza piu' alta) per dare un riferimento di "uno" all'utente.
-  function scheduleMetronomeClick(context, time, accented) {
-    const oscillator = context.createOscillator();
-    const gainNode = context.createGain();
-    const frequency = accented ? 1800 : 1200;
-    const peakGain = accented ? 0.35 : 0.25;
-    const clickDuration = 0.08;
-
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(frequency, time);
-    gainNode.gain.setValueAtTime(0.0001, time);
-    gainNode.gain.linearRampToValueAtTime(peakGain, time + 0.003);
-    gainNode.gain.exponentialRampToValueAtTime(0.0001, time + clickDuration);
-
-    oscillator.connect(gainNode);
-    gainNode.connect(context.destination);
-    oscillator.start(time);
-    oscillator.stop(time + clickDuration + 0.01);
-
-    // Registro come voce attiva cosi' stopPlayback (e quindi Stop o Space-toggle)
-    // taglia i click ancora schedulati durante un count-in interrotto.
-    registerVoice(oscillator, [oscillator, gainNode]);
-  }
-
-  // Pattern mode: schedula il pattern in edit, gestisce loop auto-richiamandosi.
-  function schedulePatternModeCycle(context, sequenceStartTime) {
-    const patternId = appState.currentPatternId;
-    const endTime = schedulePatternCycle(context, patternId, sequenceStartTime, null);
-
-    playbackCleanupTimerId = window.setTimeout(() => {
-      if (appState.loop && isPlaying) {
-        schedulePatternModeCycle(context, endTime);
-      } else {
-        finishPlayback();
-      }
-    }, Math.max(0, Math.ceil((endTime - context.currentTime) * 1000)));
-  }
-
-  // Song mode: schedula in sequenza tutti i pattern di appState.song.
-  // Ogni boundary e' un note-off implicito (non c'e' continuation cross-pattern).
-  function scheduleSongCycle(context, sequenceStartTime) {
-    let cursor = sequenceStartTime;
-    for (let i = 0; i < appState.song.length; i += 1) {
-      const patternId = appState.song[i];
-      cursor = schedulePatternCycle(context, patternId, cursor, i);
-    }
-    const cycleEndTime = cursor;
-
-    playbackCleanupTimerId = window.setTimeout(() => {
-      if (appState.loop && isPlaying) {
-        scheduleSongCycle(context, cycleEndTime);
-      } else {
-        finishPlayback();
-      }
-    }, Math.max(0, Math.ceil((cycleEndTime - context.currentTime) * 1000)));
-  }
-
-  // Schedula UNA passata di un singolo pattern. Ritorna l'endTime (cursor next).
-  // songIndex: posizione nella song se in Song mode (per playhead song lane);
-  //            null in Pattern mode.
-  function schedulePatternCycle(context, patternId, sequenceStartTime, songIndex) {
-    const pattern = appState.patterns[patternId];
-    if (!pattern) {
-      return sequenceStartTime;
-    }
-
-    const stepDurationSeconds = getStepDurationSeconds();
-    const stepCount = pattern.stepCount;
-    const channels = getChannelsForPattern(patternId);
-
-    // Voice scheduling per canale, con run merging: una nota tenuta per piu'
-    // step consecutivi (drag) scheda una sola voce con durata estesa, cosi'
-    // l'inviluppo attack/release della Web Audio API non ricomincia ogni step.
-    for (const channel of channels) {
-      if (!isChannelAudible(channel.id)) {
+  function scheduleStep({ pattern, patternId, songIndex, step, time }) {
+    for (const channel of channelsForPattern(appState.activeChip, pattern)) {
+      const entry = getEntryAt(pattern, channel.id, step);
+      // Una nota tenuta e' una voce sola: parte all'attacco e copre tutto il run.
+      // Non attraversa il bordo del pattern (note-off implicito).
+      if (!entry || isTied(pattern, channel.id, step)) {
         continue;
       }
-
-      let step = 0;
-      while (step < stepCount) {
-        const entry = getEntryForStep(channel.id, step, patternId);
-
-        if (!entry) {
-          step += 1;
-          continue;
-        }
-
-        if (!isFinitePositive(entry.hz)) {
-          console.warn("[ChipRoll] Playback skipped: invalid frequency", { channel, entry });
-          step += 1;
-          continue;
-        }
-
-        // Run = nota corrente + tutte le successive che la marcano come continuazione,
-        // restando sulla stessa riga. Il merging non attraversa il bordo del pattern
-        // perche' iteriamo solo entro stepCount (note-off implicito al boundary).
-        let runLength = 1;
-        while (step + runLength < stepCount) {
-          const next = getEntryForStep(channel.id, step + runLength, patternId);
-          if (!next) break;
-          if (next.rowId !== entry.rowId) break;
-          if (next.isContinuation !== true) break;
-          runLength += 1;
-        }
-
-        const stepStartTime = sequenceStartTime + step * stepDurationSeconds;
-        const runDurationSeconds = runLength * stepDurationSeconds;
-        schedulePlaybackVoice(
-          context,
-          channel.waveform,
-          entry.hz,
-          stepStartTime,
-          runDurationSeconds,
-        );
-
-        step += runLength;
-      }
+      const duration = runLengthAt(pattern, channel.id, step) * getStepDurationSeconds();
+      audio.playVoice(channel.id, voiceSpec(channel, entry), time, duration);
     }
 
-    // Playhead step-by-step. In Song mode, all'inizio di ogni pattern facciamo
-    // **auto-follow**: la vista del piano roll switcha al pattern in playback in
-    // modo che la barra non si "perda" su un pattern fermo dopo il primo. Solo
-    // mentre isPlaying e' true: a riproduzione ferma il pattern in edit resta
-    // dove l'auto-follow l'ha lasciato (= ultimo pattern in playback al momento
-    // dello Stop), coerente con il pattern visto dall'utente in quel momento.
-    //
-    // activeStep viene ricomputato a fire-time perche' currentPatternId puo'
-    // cambiare dall'auto-follow tra uno step e l'altro: non possiamo catturare
-    // isEditPattern alla schedulazione (sarebbe stale).
-    for (let step = 0; step < stepCount; step += 1) {
-      const stepStartTime = sequenceStartTime + step * stepDurationSeconds;
-      const playheadTimerId = window.setTimeout(() => {
-        if (songIndex !== null && step === 0) {
-          activeSongIndex = songIndex;
-          if (isPlaying && appState.currentPatternId !== patternId) {
-            appState.currentPatternId = patternId;
-          }
-        }
-        activeStep = patternId === appState.currentPatternId ? step : null;
-        tickMidiRecContinuation(patternId, step);
-        render();
-      }, Math.max(0, (stepStartTime - context.currentTime) * 1000));
-      playheadTimerIds.push(playheadTimerId);
-    }
-
-    return sequenceStartTime + stepCount * stepDurationSeconds;
+    visualQueue.push({ time, patternId, songIndex, step });
+    window.requestAnimationFrame(flushVisualQueue);
   }
 
-  function schedulePlaybackVoice(context, waveform, hz, startTime, durationSeconds) {
-    if (waveform === "square") {
-      scheduleSquareNote(context, {
-        frequency: hz,
-        startTime,
-        durationSeconds,
-        destination: context.destination,
-      });
-      return;
+  // Porta la vista allo step che si sente adesso.
+  function flushVisualQueue() {
+    const now = audio.currentTime();
+    while (isPlaying && visualQueue.length > 0 && visualQueue[0].time <= now) {
+      showStep(visualQueue.shift());
     }
-
-    if (waveform === "triangle") {
-      scheduleTriangleNote(context, {
-        frequency: hz,
-        startTime,
-        durationSeconds,
-        destination: context.destination,
-      });
-      return;
+    if (isPlaying && visualQueue.length > 0) {
+      window.requestAnimationFrame(flushVisualQueue);
     }
+  }
 
-    scheduleNoiseBurst(context, {
-      startTime,
-      durationSeconds,
-      destination: context.destination,
-    });
+  function showStep({ patternId, songIndex, step }) {
+    if (songIndex !== null && songIndex !== activeSongIndex) {
+      activeSongIndex = songIndex;
+      if (appState.currentPatternId !== patternId) {
+        // Auto-follow in Song mode: la griglia segue il pattern che suona. Un
+        // drag a meta' riguardava il pattern precedente, quindi si annulla.
+        cleanupDragPreviewVisuals();
+        dragState = null;
+        appState.currentPatternId = patternId;
+        activeStep = null;
+        render();
+      } else {
+        renderSongLane();
+      }
+    }
+    setActiveStep(patternId === appState.currentPatternId ? step : null);
+    tickMidiRecContinuation(patternId, step);
   }
 
   function stopPlayback() {
-    if (!isPlaying && activeStep === null && activeSongIndex === null && activeVoices.size === 0) {
+    transportToken += 1;
+    if (!isPlaying) {
       return;
     }
-
-    clearPlaybackTimers();
-    stopAllActiveVoices();
+    audio.stopAllVoices();
     finishPlayback();
   }
 
   function finishPlayback() {
-    clearPlaybackTimers();
-    activeStep = null;
-    activeSongIndex = null;
+    sequencer.stop();
+    window.clearInterval(schedulerTimerId);
+    schedulerTimerId = null;
+    visualQueue = [];
     isPlaying = false;
+    setActiveStep(null);
+    if (activeSongIndex !== null) {
+      activeSongIndex = null;
+      renderSongLane();
+    }
     // Transport fermo: i punch-in hold non hanno piu' uno step su cui propagarsi.
-    // Le Play voices (monitor live) restano: il monitor MIDI e' indipendente dal
-    // trasporto.
+    // Il monitor MIDI live invece e' indipendente dal trasporto.
     midi.activeRecHolds.clear();
     updateTransportState();
-    render();
   }
 
-  function clearPlaybackTimers() {
-    if (playbackCleanupTimerId !== null) {
-      window.clearTimeout(playbackCleanupTimerId);
-      playbackCleanupTimerId = null;
-    }
-
-    for (const timerId of playheadTimerIds) {
-      window.clearTimeout(timerId);
-    }
-
-    playheadTimerIds = [];
-  }
-
-  function stopAllActiveVoices() {
-    for (const voice of [...activeVoices]) {
-      try {
-        voice.source.stop();
-      } catch (error) {
-        cleanupVoice(voice);
-      }
+  function updateChannelGains() {
+    for (const channelId of getChannelIds()) {
+      audio.setChannelAudible(channelId, isChannelAudible(channelId));
     }
   }
 
-  async function ensureAudioContext() {
-    if (!audioContext) {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-
-      if (!AudioContextClass) {
-        throw new Error("Web Audio API not supported in this browser");
-      }
-
-      audioContext = new AudioContextClass();
-    }
-
-    if (audioContext.state === "suspended") {
-      await audioContext.resume();
-    }
-
-    return audioContext;
-  }
-
-  function scheduleSquareNote(context, { frequency, startTime, durationSeconds, destination }) {
-    const oscillator = context.createOscillator();
-    const gainNode = context.createGain();
-    const releaseSeconds = Math.min(RELEASE_SECONDS, Math.max(0.02, durationSeconds * 0.4));
-    const peakGain = 0.18;
-    const sustainEndTime = Math.max(
-      startTime + ATTACK_SECONDS,
-      startTime + durationSeconds - releaseSeconds,
-    );
-    const stopTime = sustainEndTime + releaseSeconds;
-
-    oscillator.type = "square";
-    oscillator.frequency.setValueAtTime(frequency, startTime);
-    gainNode.gain.setValueAtTime(0.0001, startTime);
-    gainNode.gain.linearRampToValueAtTime(peakGain, startTime + ATTACK_SECONDS);
-    gainNode.gain.setValueAtTime(peakGain, sustainEndTime);
-    gainNode.gain.linearRampToValueAtTime(0.0001, stopTime);
-
-    oscillator.connect(gainNode);
-    gainNode.connect(destination);
-    oscillator.start(startTime);
-    oscillator.stop(stopTime);
-
-    registerVoice(oscillator, [oscillator, gainNode]);
-  }
-
-  function scheduleTriangleNote(context, { frequency, startTime, durationSeconds, destination }) {
-    const oscillator = context.createOscillator();
-    oscillator.type = "triangle";
-    oscillator.frequency.setValueAtTime(frequency, startTime);
-    oscillator.connect(destination);
-    oscillator.start(startTime);
-    oscillator.stop(startTime + durationSeconds);
-
-    registerVoice(oscillator, [oscillator]);
-  }
-
-  function scheduleNoiseBurst(context, { startTime, durationSeconds, destination }) {
-    const source = context.createBufferSource();
-    const gainNode = context.createGain();
-    const noiseBuffer = getNoiseBuffer(context);
-    const releaseSeconds = Math.min(RELEASE_SECONDS, Math.max(0.02, durationSeconds * 0.45));
-    const sustainEndTime = Math.max(
-      startTime + ATTACK_SECONDS,
-      startTime + durationSeconds - releaseSeconds,
-    );
-    const stopTime = sustainEndTime + releaseSeconds;
-
-    source.buffer = noiseBuffer;
-    source.loop = true;
-    gainNode.gain.setValueAtTime(0.0001, startTime);
-    gainNode.gain.linearRampToValueAtTime(0.14, startTime + ATTACK_SECONDS);
-    gainNode.gain.setValueAtTime(0.14, sustainEndTime);
-    gainNode.gain.linearRampToValueAtTime(0.0001, stopTime);
-
-    source.connect(gainNode);
-    gainNode.connect(destination);
-    source.start(startTime);
-    source.stop(stopTime);
-
-    registerVoice(source, [source, gainNode]);
-  }
-
-  // Voce "sustained" usata dal MIDI live monitor: l'oscillator/source resta
-  // attivo finche' non si chiama stopSustainedVoice (su MIDI note-off). Inviluppo
-  // attack al peak gain, sustain piatto, release lineare al note-off.
-  function startSustainedChipVoice(context, waveform, frequency) {
-    const startTime = context.currentTime;
-    let source;
-    let peakGain;
-
-    if (waveform === "square") {
-      source = context.createOscillator();
-      source.type = "square";
-      source.frequency.setValueAtTime(frequency, startTime);
-      peakGain = 0.18;
-    } else if (waveform === "triangle") {
-      source = context.createOscillator();
-      source.type = "triangle";
-      source.frequency.setValueAtTime(frequency, startTime);
-      peakGain = 0.24;
-    } else if (waveform === "noise") {
-      source = context.createBufferSource();
-      source.buffer = getNoiseBuffer(context);
-      source.loop = true;
-      peakGain = 0.14;
-    } else {
-      return null;
-    }
-
-    const gainNode = context.createGain();
-    gainNode.gain.setValueAtTime(0.0001, startTime);
-    gainNode.gain.linearRampToValueAtTime(peakGain, startTime + ATTACK_SECONDS);
-
-    source.connect(gainNode);
-    gainNode.connect(context.destination);
-    source.start(startTime);
-
-    return { source, gainNode, context, stopped: false };
-  }
-
-  function stopSustainedVoice(voice) {
-    if (!voice || voice.stopped) {
-      return;
-    }
-    voice.stopped = true;
-
-    const now = voice.context.currentTime;
-    const releaseEnd = now + RELEASE_SECONDS;
-
-    try {
-      const currentGain = voice.gainNode.gain.value;
-      voice.gainNode.gain.cancelScheduledValues(now);
-      voice.gainNode.gain.setValueAtTime(currentGain, now);
-      voice.gainNode.gain.linearRampToValueAtTime(0.0001, releaseEnd);
-    } catch (err) {
-      // ignore: il param e' gia' in stato finale
-    }
-
-    try {
-      voice.source.stop(releaseEnd + 0.005);
-    } catch (err) {
-      // Source potrebbe essere gia' fermo: ignora.
-    }
-  }
-
-  function getNoiseBuffer(context) {
-    if (cachedNoiseBuffer && cachedNoiseBuffer.sampleRate === context.sampleRate) {
-      return cachedNoiseBuffer;
-    }
-
-    const bufferLength = Math.max(1, Math.floor(context.sampleRate * 0.25));
-    const buffer = context.createBuffer(1, bufferLength, context.sampleRate);
-    const channelData = buffer.getChannelData(0);
-
-    for (let index = 0; index < bufferLength; index += 1) {
-      channelData[index] = Math.random() * 2 - 1;
-    }
-
-    cachedNoiseBuffer = buffer;
-    return buffer;
-  }
-
-  function registerVoice(source, nodesToDisconnect) {
-    const voice = { source, nodesToDisconnect };
-    activeVoices.add(voice);
-
-    source.addEventListener("ended", () => {
-      cleanupVoice(voice);
-    });
-  }
-
-  function cleanupVoice(voice) {
-    if (!activeVoices.has(voice)) {
-      return;
-    }
-
-    activeVoices.delete(voice);
-
-    for (const node of voice.nodesToDisconnect) {
-      try {
-        node.disconnect();
-      } catch (error) {
-        // Ignore duplicate disconnect attempts.
-      }
-    }
-  }
-
-  function getEntryForStep(channelId, step, patternId = appState.currentPatternId) {
-    const data = channelData(channelId, patternId);
-    if (!data) {
-      return null;
-    }
-    for (const entry of data.notes.values()) {
-      if (entry.step === step) {
-        return entry;
-      }
-    }
-
-    return null;
-  }
-
-  // True quando lo step continua la nota dello step precedente senza riattacco
-  // (drag-fill, MIDI sustain, run importato). E' la stessa regola usata dalla
-  // griglia per disegnare la pill unita: una continuazione "orfana" (niente
-  // nota prima, o pitch diverso) vale come attacco, non come legatura.
-  function isTiedToPrevious(channelId, step, patternId = appState.currentPatternId) {
-    if (step <= 0) {
-      return false;
-    }
-
-    const entry = getEntryForStep(channelId, step, patternId);
-
-    if (!entry || entry.isContinuation !== true) {
-      return false;
-    }
-
-    const previous = getEntryForStep(channelId, step - 1, patternId);
-    return !!previous && previous.rowId === entry.rowId;
-  }
-
-  function clearChannelStep(channelId, step, patternId = appState.currentPatternId) {
-    const data = channelData(channelId, patternId);
-
-    if (!data) {
-      return;
-    }
-
-    for (const [mapKey, value] of data.notes.entries()) {
-      if (value.step === step) {
-        data.notes.delete(mapKey);
-      }
-    }
-  }
-
-  async function handleChipChange(nextChip) {
+  function handleChipChange(nextChip) {
     if (nextChip === appState.activeChip) {
       return;
     }
 
-    stopPlayback();
-    // Cambio chip = channel id set diverso (pulse1/tia1/pokey1...): qualunque
-    // assegnazione MIDI Play/Rec va azzerata, altrimenti puntano a canali fantasma.
-    midi.playChannelId = null;
-    midi.recChannelId = null;
-    releaseAllMidiHolds();
-    appState.activeChip = nextChip;
-    resetChannelsForChip(nextChip);
-    render();
+    if (
+      isSessionDirty() &&
+      !window.confirm("Switching chip clears every pattern in this session. Proceed?")
+    ) {
+      chipSelect.value = appState.activeChip;
+      return;
+    }
+
+    startNewSession(nextChip);
 
     if (importSession.parsedSong) {
       // I canali validi cambiano col chip: gli override pre-esistenti diventano invalidi.
@@ -2153,187 +1679,65 @@
     }
   }
 
-  function resetChannelsForChip(chip) {
-    // Cambio chip = reset completo: distruggo tutti i pattern esistenti
-    // (la struttura canali del nuovo chip e' diversa) e ricreo un singolo
-    // pattern vuoto P1. channelGlobals viene ricostruito per i canali del nuovo chip.
-    if (chip === "TIA") {
-      appState.tiaRowsByAudc = {
-        12: buildTiaRows(12),
-        1: buildTiaRows(1),
-        8: buildTiaRows(8),
-      };
-    } else {
-      appState.tiaRowsByAudc = {};
+  function handleNewSession() {
+    if (isSessionDirty() && !window.confirm("Start a new session? All patterns will be cleared.")) {
+      return;
     }
+    startNewSession(appState.activeChip);
+  }
 
-    const channelDefs = channelDefsForChip(chip);
+  function startNewSession(chip) {
+    stopPlayback();
+    resetMidiRoles();
+    resetChannelsForChip(chip);
+    syncControls();
+    render();
+    commitChange();
+  }
 
-    appState.channelGlobals = Object.fromEntries(
-      channelDefs.map((channel) => [
-        channel.id,
-        { muted: false, solo: false, collapsed: false },
-      ]),
-    );
+  // I ruoli MIDI puntano a canali che possono non esistere piu' (chip, load, import).
+  function resetMidiRoles() {
+    midi.playChannelId = null;
+    midi.recChannelId = null;
+    releaseAllMidiHolds();
+  }
 
+  function resetChannelsForChip(chip) {
+    // Reset completo: la struttura dei canali dipende dal chip, quindi restano
+    // solo un pattern vuoto P1 e un mixer pulito.
     patternIdCounter = 0;
     const firstPatternId = nextPatternId();
-    appState.patterns = {
-      [firstPatternId]: createEmptyPattern(firstPatternId, chip, 16),
-    };
-    appState.patternOrder = [firstPatternId];
-    appState.song = [firstPatternId];
-    appState.currentPatternId = firstPatternId;
-    appState.transportMode = "pattern";
-    updateTransportModeVisual();
-  }
-
-  function channelDefsForChip(chip) {
-    switch (chip) {
-      case "NES":
-        return NES_CHANNEL_DEFS;
-      case "TIA":
-        return TIA_CHANNEL_DEFS;
-      case "POKEY":
-        return POKEY_CHANNEL_DEFS;
-      default:
-        throw new Error(`Chip non supportato: ${chip}`);
-    }
-  }
-
-  function defaultAudcForChip(chip) {
-    if (chip === "TIA") return 12;
-    if (chip === "POKEY") return 0xA0;
-    return null;
-  }
-
-  function createEmptyPattern(id, chip, stepCount) {
-    const channelDefs = channelDefsForChip(chip);
-    const defaultAudc = defaultAudcForChip(chip);
-    return {
-      id,
-      label: null,
-      stepCount,
-      channels: Object.fromEntries(
-        channelDefs.map((channel) => [
-          channel.id,
-          defaultAudc !== null
-            ? { notes: new Map(), audc: defaultAudc }
-            : { notes: new Map() },
-        ]),
+    Object.assign(appState, {
+      activeChip: chip,
+      channelGlobals: Object.fromEntries(
+        channelIdsForChip(chip).map((id) => [id, { muted: false, solo: false, collapsed: false }]),
       ),
-    };
-  }
-
-  function getCurrentChannels() {
-    return getChannelsForPattern(appState.currentPatternId);
-  }
-
-  function getChannelsForPattern(patternId) {
-    if (appState.activeChip === "NES") {
-      return NES_CHANNEL_DEFS;
-    }
-
-    if (appState.activeChip === "POKEY") {
-      return POKEY_CHANNEL_DEFS.map((channel) => {
-        const data = channelData(channel.id, patternId);
-        const audc = data.audc;
-        const timbre = POKEY_TIMBRE_OPTIONS.find((option) => option.audc === audc);
-
-        return {
-          ...channel,
-          chip: "POKEY",
-          audc,
-          timbreLabel: timbre.label,
-          // POKEY noise e' comunque pitched (LFSR rate via AUDF), quindi
-          // tutti i timbres restano "pitched" nel modello dati. L'audio
-          // synth distingue square vs noise dal waveform.
-          kind: "pitched",
-          waveform: audc === 0x80 ? "noise" : "square",
-          laneClass: getPokeyLaneClass(audc),
-          rowLabel: "Note / Step",
-          supportsIntonation: true,
-        };
-      });
-    }
-
-    return TIA_CHANNEL_DEFS.map((channel) => {
-      const data = channelData(channel.id, patternId);
-      const audc = data.audc;
-      const timbre = TIA_TIMBRE_OPTIONS.find((option) => option.audc === audc);
-
-      return {
-        ...channel,
-        chip: "TIA",
-        audc,
-        timbreLabel: timbre.label,
-        kind: audc === 8 ? "noise" : "pitched",
-        waveform: audc === 8 ? "noise" : "square",
-        laneClass: getTiaLaneClass(audc),
-        rowLabel: audc === 8 ? "Noise / Step" : "Note / Step",
-        supportsIntonation: audc !== 8,
-        rows: appState.tiaRowsByAudc[audc],
-      };
+      patterns: { [firstPatternId]: createEmptyPattern(firstPatternId, chip, 16) },
+      patternOrder: [firstPatternId],
+      song: [firstPatternId],
+      currentPatternId: firstPatternId,
+      transportMode: "pattern",
     });
   }
 
-  function getTiaLaneClass(audc) {
-    switch (audc) {
-      case 12:
-        return "tia-tone";
-      case 1:
-        return "tia-buzz";
-      case 8:
-        return "tia-noise";
-      default:
-        return "tia-tone";
-    }
+  function getCurrentChannels() {
+    return channelsForPattern(appState.activeChip, currentPattern());
   }
 
-  function getPokeyLaneClass(audc) {
-    switch (audc) {
-      case 0xA0:
-        return "pokey-tone";
-      case 0xE0:
-        return "pokey-buzz";
-      case 0x80:
-        return "pokey-noise";
-      default:
-        return "pokey-tone";
-    }
-  }
-
-  function changeTiaTimbre(channelId, audc) {
-    // AUDC e' per-pattern (decisione Y del design): cambiare timbro su Ch.1
-    // tocca solo il pattern in edit. Le note esistenti del pattern corrente
-    // su questo canale vengono cancellate perche' le righe (lookup AUDF) sono
-    // fisicamente diverse tra timbri.
+  function changeTimbre(channelId, audc) {
+    // Il timbro e' per-pattern (decisione Y del design): tocca solo il pattern in
+    // edit. Le note del canale si cancellano perche' le righe disponibili
+    // cambiano col timbro; Undo le riporta.
     const data = channelData(channelId);
 
-    if (!data || !appState.tiaRowsByAudc[audc]) {
+    if (!data || !isValidAudc(appState.activeChip, audc)) {
       return;
     }
 
     data.audc = audc;
     data.notes.clear();
-    render();
-  }
-
-  function changePokeyTimbre(channelId, audc) {
-    // POKEY: AUDC per-pattern come TIA. Le righe POKEY sono note musicali
-    // shared tra timbres, quindi la audf-mapping cambia (getNearestPokeyNote)
-    // ma le rows no. Per coerenza con TIA cancello comunque le note del
-    // pattern: cambiare timbre = cambiare "strumento", l'utente si aspetta
-    // di ricominciare la melodia.
-    const data = channelData(channelId);
-
-    if (!data || !POKEY_TIMBRE_OPTIONS.some((option) => option.audc === audc)) {
-      return;
-    }
-
-    data.audc = audc;
-    data.notes.clear();
-    render();
+    renderLane(channelId);
+    commitChange();
   }
 
   function toggleMute(channelId) {
@@ -2343,7 +1747,8 @@
     }
 
     mixer.muted = !mixer.muted;
-    render();
+    updateChannelGains();
+    renderLane(channelId);
   }
 
   function toggleSolo(channelId) {
@@ -2353,7 +1758,8 @@
     }
 
     mixer.solo = !mixer.solo;
-    render();
+    updateChannelGains();
+    renderLane(channelId);
   }
 
   function toggleCollapsed(channelId) {
@@ -2363,7 +1769,7 @@
     }
 
     mixer.collapsed = !mixer.collapsed;
-    render();
+    renderLane(channelId);
   }
 
   const TIA_SHIFT_WARN_KEY = "chiproll.tia.shift.warned";
@@ -2482,35 +1888,25 @@
 
     // Rebuild notes map. Monofonia per canale garantisce nessuna collisione tra
     // note shiftate (shift uniforme su tutte le note). Le entry vengono rigenerate
-    // via createEntryForCell così hz/registro/nearest/audc tornano coerenti con la
+    // via createEntry così hz/registro/nearest/audc tornano coerenti con la
     // nuova riga, ma isContinuation viene preservato.
     data.notes.clear();
     for (const item of plan) {
       if (item.drop) {
         continue;
       }
-      const rebuilt = createEntryForCell(channel, item.newRow, item.entry.step);
-      rebuilt.isContinuation = item.entry.isContinuation === true;
+      const rebuilt = createEntry(channel, item.newRow, item.entry.step, item.entry.isContinuation);
       data.notes.set(item.newKey, rebuilt);
     }
 
-    render();
+    renderLane(channelId);
+    commitChange();
   }
 
   function isChannelAudible(channelId) {
-    const currentChannels = getCurrentChannels();
-    const anySolo = currentChannels.some((channel) => channelMixer(channel.id).solo);
     const mixer = channelMixer(channelId);
-
-    if (mixer.muted) {
-      return false;
-    }
-
-    if (!anySolo) {
-      return true;
-    }
-
-    return mixer.solo;
+    const anySolo = Object.values(appState.channelGlobals).some((item) => item.solo);
+    return !mixer.muted && (!anySolo || mixer.solo);
   }
 
   // === MIDI input subsystem =================================================
@@ -2737,13 +2133,13 @@
         const row = findRowForMidi(channel, midiNote);
         if (row) {
           writeMidiRecCell(channel, row, activeStep, false);
+          commitChange();
           midi.activeRecHolds.set(midiNote, {
             channelId: channel.id,
             rowId: row.id,
             startPatternId: appState.currentPatternId,
             lastStep: activeStep,
           });
-          render();
         }
       }
     }
@@ -2754,7 +2150,7 @@
     if (voice) {
       // Distinguo marker (race-guard) da voice reale: il marker non ha .source.
       if (voice.source) {
-        stopSustainedVoice(voice);
+        audio.stopSustainedVoice(voice);
       } else {
         voice.canceled = true;
       }
@@ -2768,7 +2164,7 @@
     for (const voice of midi.activePlayVoices.values()) {
       try {
         if (voice.source) {
-          stopSustainedVoice(voice);
+          audio.stopSustainedVoice(voice);
         } else {
           voice.canceled = true;
         }
@@ -2781,23 +2177,19 @@
   }
 
   async function startMidiPlayVoice(channel, row, midiNote) {
-    // Race-guard: ensureAudioContext() puo' awaitare un resume. Riserva uno slot
+    // Race-guard: ensureContext() puo' awaitare un resume. Riserva uno slot
     // marker prima di awaitare; se durante l'await arriva il note-off, il marker
     // viene rimosso dalla map e qui rilevo la cancellazione.
     const marker = { canceled: false };
+    // Due note-on senza note-off in mezzo: la prima voce resterebbe accesa.
+    const previous = midi.activePlayVoices.get(midiNote);
+    if (previous?.source) {
+      audio.stopSustainedVoice(previous);
+    }
     midi.activePlayVoices.set(midiNote, marker);
 
-    const entry = createEntryForCell(channel, row, 0);
-    if (!isFinitePositive(entry.hz)) {
-      if (midi.activePlayVoices.get(midiNote) === marker) {
-        midi.activePlayVoices.delete(midiNote);
-      }
-      return;
-    }
-
-    let context;
     try {
-      context = await ensureAudioContext();
+      await audio.ensureContext();
     } catch (err) {
       if (midi.activePlayVoices.get(midiNote) === marker) {
         midi.activePlayVoices.delete(midiNote);
@@ -2810,27 +2202,13 @@
       return;
     }
 
-    const voice = startSustainedChipVoice(context, channel.waveform, entry.hz);
-    if (!voice) {
-      midi.activePlayVoices.delete(midiNote);
-      return;
-    }
-
-    midi.activePlayVoices.set(midiNote, voice);
+    const entry = createEntry(channel, row, 0);
+    midi.activePlayVoices.set(midiNote, audio.startSustainedVoice(voiceSpec(channel, entry)));
   }
 
   function writeMidiRecCell(channel, row, step, isContinuation) {
-    const data = channelData(channel.id);
-    if (!data) {
-      return;
-    }
-
-    // Monofonia: una sola nota per step su un canale.
-    clearChannelStep(channel.id, step);
-
-    const entry = createEntryForCell(channel, row, step);
-    entry.isContinuation = isContinuation === true;
-    data.notes.set(`${row.id}:${step}`, entry);
+    setEntry(channelData(channel.id), createEntry(channel, row, step, isContinuation));
+    renderLane(channel.id);
   }
 
   function tickMidiRecContinuation(patternId, step) {
@@ -2877,6 +2255,7 @@
       }
 
       writeMidiRecCell(channel, row, step, true);
+      commitChange({ coalesce: true });
       hold.lastStep = step;
     }
   }
@@ -2922,7 +2301,7 @@
   // === fine MIDI subsystem ==================================================
 
   function clearAllNotes() {
-    const confirmed = window.confirm("Clear all notes?");
+    const confirmed = window.confirm(`Clear all notes in ${appState.currentPatternId}?`);
 
     if (!confirmed) {
       return;
@@ -2935,6 +2314,7 @@
     }
 
     render();
+    commitChange();
   }
 
   function isSessionDirty() {
@@ -2948,44 +2328,9 @@
     return false;
   }
 
-  function serializeSession() {
-    const patternsOut = {};
-    for (const [id, pattern] of Object.entries(appState.patterns)) {
-      const channelsOut = {};
-      for (const [chId, chData] of Object.entries(pattern.channels)) {
-        const channelOut = { notes: Array.from(chData.notes.values()) };
-        if (chData.audc !== undefined) {
-          channelOut.audc = chData.audc;
-        }
-        channelsOut[chId] = channelOut;
-      }
-      patternsOut[id] = {
-        id: pattern.id,
-        label: pattern.label,
-        stepCount: pattern.stepCount,
-        channels: channelsOut,
-      };
-    }
-    return {
-      version: SESSION_FILE_VERSION,
-      savedAt: new Date().toISOString(),
-      chip: appState.activeChip,
-      bpm: appState.bpm,
-      loop: appState.loop,
-      countdown: appState.countdown,
-      channelGlobals: appState.channelGlobals,
-      patterns: patternsOut,
-      patternOrder: appState.patternOrder,
-      song: appState.song,
-      currentPatternId: appState.currentPatternId,
-      transportMode: appState.transportMode,
-    };
-  }
-
   function handleSaveSession() {
-    const session = serializeSession();
-    const json = JSON.stringify(session, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
+    const session = { ...serializeSession(appState), savedAt: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(session, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -2994,6 +2339,7 @@
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    hasUnsavedChanges = false;
   }
 
   function buildSessionFilename() {
@@ -3006,142 +2352,166 @@
     const file = event.target.files && event.target.files[0];
     // Reset value subito: senza questo, riselezionare lo stesso file non ritriggera change.
     event.target.value = "";
-    if (!file) {
-      return;
-    }
-
-    if (isSessionDirty()) {
-      const confirmed = window.confirm("Discard current session and load file?");
-      if (!confirmed) {
-        return;
-      }
-    }
-
-    let data;
-    try {
-      const text = await file.text();
-      data = JSON.parse(text);
-    } catch (error) {
-      console.error("[ChipRoll] Load failed: invalid JSON", error);
-      window.alert("Load failed: invalid JSON file.");
-      return;
-    }
-
-    if (data == null || typeof data !== "object" || data.version !== SESSION_FILE_VERSION) {
-      window.alert(`Load failed: unsupported version (expected ${SESSION_FILE_VERSION}).`);
-      return;
-    }
-
-    try {
-      applyLoadedSession(data);
-    } catch (error) {
-      console.error("[ChipRoll] Load failed: corrupt session data", error);
-      window.alert("Load failed: corrupt session data.");
+    if (file) {
+      await loadSessionFile(file);
     }
   }
 
-  function applyLoadedSession(data) {
+  async function loadSessionFile(file) {
+    // Il file si legge e si controlla per intero PRIMA di toccare la sessione aperta.
+    let parsed;
+    try {
+      parsed = parseSession(JSON.parse(await file.text()));
+    } catch (error) {
+      console.error("[ChipRoll] Load failed", error);
+      const reason = error instanceof SyntaxError ? "invalid JSON file" : error.message;
+      window.alert(`Load failed: ${reason}. Your current session is unchanged.`);
+      return;
+    }
+
+    if (isSessionDirty() && !window.confirm("Discard current session and load file?")) {
+      return;
+    }
+
+    applySessionState(parsed.state);
+    commitChange();
+    hasUnsavedChanges = false;
+
+    const { transposed, dropped, retimbred } = parsed.notices;
+    const notes = [];
+    if (transposed > 0) {
+      notes.push(`${transposed} POKEY cells were outside the range the chip can play and moved by octaves.`);
+    }
+    if (retimbred > 0) {
+      notes.push(`${retimbred} TIA channels had notes hidden by a wrong timbre: the timbre was corrected.`);
+    }
+    if (dropped > 0) {
+      notes.push(`${dropped} cells had an unknown pitch and were skipped.`);
+    }
+    if (notes.length > 0) {
+      window.alert(`Session loaded.\n\n${notes.join("\n")}`);
+    }
+  }
+
+  function applySessionState(state) {
     stopPlayback();
-
-    // Sessione nuova: smolla qualunque assegnazione MIDI vecchia (i channel id
-    // potrebbero cambiare se il file e' di un chip diverso).
-    midi.playChannelId = null;
-    midi.recChannelId = null;
-    releaseAllMidiHolds();
-
-    appState.activeChip = data.chip;
-    appState.bpm = data.bpm;
-    appState.loop = Boolean(data.loop);
-    appState.countdown = Boolean(data.countdown);
-    appState.channelGlobals = data.channelGlobals;
-    appState.patternOrder = data.patternOrder.slice();
-    appState.song = data.song.slice();
-    appState.currentPatternId = data.currentPatternId;
-    appState.transportMode = data.transportMode === "song" ? "song" : "pattern";
-
-    // Ricostruisce tiaRowsByAudc: deriva dal chip, non e' nel JSON.
-    if (appState.activeChip === "TIA") {
-      appState.tiaRowsByAudc = {
-        12: buildTiaRows(12),
-        1: buildTiaRows(1),
-        8: buildTiaRows(8),
-      };
-    } else {
-      appState.tiaRowsByAudc = {};
-    }
-
-    // Ricostruisce patterns con Map notes a partire dagli array.
-    appState.patterns = {};
-    for (const [id, pat] of Object.entries(data.patterns)) {
-      const channels = {};
-      for (const [chId, chData] of Object.entries(pat.channels)) {
-        const notesMap = new Map();
-        for (const entry of chData.notes) {
-          notesMap.set(`${entry.rowId}:${entry.step}`, entry);
-        }
-        const out = { notes: notesMap };
-        if (chData.audc !== undefined) {
-          out.audc = chData.audc;
-        }
-        channels[chId] = out;
-      }
-      appState.patterns[id] = {
-        id: pat.id,
-        label: pat.label ?? null,
-        stepCount: pat.stepCount,
-        channels,
-      };
-    }
-
-    // patternIdCounter = max numero P presente nei pattern (evita collisioni).
-    let maxN = 0;
-    for (const id of Object.keys(appState.patterns)) {
-      const m = id.match(/^P(\d+)$/);
-      if (m) {
-        const n = Number(m[1]);
-        if (n > maxN) maxN = n;
-      }
-    }
-    patternIdCounter = maxN;
-
+    resetMidiRoles();
+    Object.assign(appState, state);
+    // Il contatore riparte dal P piu' alto, per non riusare id esistenti.
+    patternIdCounter = Math.max(...Object.keys(state.patterns).map((id) => Number(id.slice(1))));
     editingPatternLabelId = null;
+    updateChannelGains();
+    syncControls();
+    render();
+  }
 
-    // Sync controlli UI con lo stato caricato.
+  function syncControls() {
     chipSelect.value = appState.activeChip;
     bpmInput.value = String(appState.bpm);
-    stepCountSelect.value = String(currentStepCount());
-    updateHeaderCopy();
     updateLoopButtonVisual();
     updateCountdownButtonVisual();
     updateTransportModeVisual();
     updateTransportState();
-    render();
   }
 
-  async function copyExportText(exportId, text) {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch (error) {
-        legacyCopyText(text);
+  // === Undo / redo e autosave ===============================================
+
+  function historyContent() {
+    // Solo il contenuto musicale: mixer, loop e pattern in vista non sono modifiche.
+    const { chip, bpm, patterns, patternOrder, song, version } =
+      serializeSession(appState, { compact: true });
+    return JSON.stringify({ version, chip, bpm, patterns, patternOrder, song });
+  }
+
+  // Da chiamare dopo ogni modifica alla sessione.
+  function commitChange(options) {
+    if (!history.record(historyContent(), appState.currentPatternId, options)) {
+      return;
+    }
+    hasUnsavedChanges = true;
+    updateHistoryButtons();
+    window.clearTimeout(autosaveTimerId);
+    autosaveTimerId = window.setTimeout(saveAutosave, 500);
+  }
+
+  function applyHistory(snapshot) {
+    if (!snapshot) {
+      return;
+    }
+    const content = JSON.parse(snapshot.json);
+    const { state } = parseSession({
+      ...content,
+      loop: appState.loop,
+      countdown: appState.countdown,
+      transportMode: appState.transportMode,
+      channelGlobals: content.chip === appState.activeChip ? appState.channelGlobals : {},
+      currentPatternId: content.patterns[snapshot.view] ? snapshot.view : appState.currentPatternId,
+    });
+    applySessionState(state);
+    hasUnsavedChanges = true;
+    updateHistoryButtons();
+    saveAutosave();
+  }
+
+  function updateHistoryButtons() {
+    undoButton.disabled = !history.canUndo();
+    redoButton.disabled = !history.canRedo();
+  }
+
+  function saveAutosave() {
+    window.clearTimeout(autosaveTimerId);
+    try {
+      window.localStorage.setItem(
+        AUTOSAVE_KEY,
+        JSON.stringify(serializeSession(appState, { compact: true })),
+      );
+      autosaveWorks = true;
+    } catch (error) {
+      // Storage disabilitato o pieno: beforeunload chiedera' conferma.
+      autosaveWorks = false;
+      console.warn("[ChipRoll] Autosave not available", error);
+    }
+  }
+
+  function restoreAutosave() {
+    try {
+      const raw = window.localStorage.getItem(AUTOSAVE_KEY);
+      if (!raw) {
+        return false;
       }
-    } else {
-      legacyCopyText(text);
+      const { state } = parseSession(JSON.parse(raw));
+      Object.assign(appState, state);
+      patternIdCounter = Math.max(...Object.keys(state.patterns).map((id) => Number(id.slice(1))));
+      return true;
+    } catch (error) {
+      console.warn("[ChipRoll] Autosave ignored", error);
+      return false;
+    }
+  }
+
+  async function runExport(button, name, build) {
+    const { text, warnings } = build(appState);
+
+    if (text !== null) {
+      const copied = await copyText(text);
+      button.textContent = copied ? "Copied!" : "Copy failed";
+      window.setTimeout(() => {
+        button.textContent = name;
+      }, 1500);
     }
 
-    copiedExportId = exportId;
-
-    if (copiedExportTimerId !== null) {
-      window.clearTimeout(copiedExportTimerId);
+    if (warnings.length > 0) {
+      window.alert(`${name}\n\n${warnings.join("\n\n")}`);
     }
+  }
 
-    copiedExportTimerId = window.setTimeout(() => {
-      copiedExportId = null;
-      copiedExportTimerId = null;
-      render();
-    }, 1500);
-
-    render();
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (error) {
+      return legacyCopyText(text);
+    }
   }
 
   function legacyCopyText(text) {
@@ -3152,8 +2522,9 @@
     textarea.style.left = "-9999px";
     document.body.appendChild(textarea);
     textarea.select();
-    document.execCommand("copy");
+    const copied = document.execCommand("copy");
     document.body.removeChild(textarea);
+    return copied;
   }
 
   function runImportPipeline(parsedSong, chip, voiceStrategy = "highest") {
@@ -3190,7 +2561,15 @@
     const reduced = nonEmpty.map((track) => reduceTrack(track, voiceStrategy));
 
     // Quantize con la stepsPerBeat scelta dal timing adjustment (default 4 = 16th).
-    const quantized = reduced.map((track) => quantizeTrack(track, parsedSong.ppq, timing.stepsPerBeat));
+    // Le code residue sotto mezzo step (accordi rilasciati non insieme) non sono
+    // note: arrotondate a uno step intero diventerebbero attacchi mai suonati.
+    const minTailTicks = parsedSong.ppq / timing.stepsPerBeat / 2;
+    const quantized = reduced
+      .map((track) => ({
+        ...track,
+        notes: track.notes.filter((note) => !note.resumed || note.durationTicks >= minTailTicks),
+      }))
+      .map((track) => quantizeTrack(track, parsedSong.ppq, timing.stepsPerBeat));
 
     const assignment = assignTracks(quantized, chip);
     return { ...assignment, timing };
@@ -3246,15 +2625,19 @@
     importDropZone.classList.remove("dragging");
   }
 
-  async function handleFileDrop(event) {
-    event.preventDefault();
-    importDropZone.classList.remove("dragging");
-    const file = event.dataTransfer?.files?.[0];
+  function isFileDrag(event) {
+    return Array.from(event.dataTransfer?.types || []).includes("Files");
+  }
 
+  async function handleDroppedFile(file) {
     if (!file) {
       return;
     }
-
+    if (/\.json$/i.test(file.name)) {
+      await loadSessionFile(file);
+      return;
+    }
+    openImportPanel();
     await loadMidiFile(file);
   }
 
@@ -3370,7 +2753,7 @@
     const trackIdx = entry.track.__sourceIndex;
     const originalTrack = importSession.parsedSong.tracks[trackIdx];
     const override = importSession.overrides.get(trackIdx) || {};
-    const currentPersonality = override.personality ?? entry.personality;
+    const currentAudc = override.audc ?? entry.audc;
     const currentChannel = override.channel ?? entry.channel;
 
     const row = document.createElement("section");
@@ -3398,30 +2781,31 @@
 
     const controls = document.createElement("div");
     controls.className = "import-track-controls";
-    controls.appendChild(buildPersonalityDropdown(trackIdx, currentPersonality));
+    if (currentAudc !== null) {
+      controls.appendChild(buildTimbreDropdown(trackIdx, currentAudc));
+    }
     controls.appendChild(buildChannelDropdown(trackIdx, currentChannel));
     row.appendChild(controls);
 
     return row;
   }
 
-  function buildPersonalityDropdown(trackIdx, currentValue) {
-    return buildLabeledSelect("Personality", PERSONALITIES, currentValue, (value) => {
+  // Solo TIA e POKEY: su NES il timbro non e' ancora modellato (niente duty).
+  function buildTimbreDropdown(trackIdx, currentAudc) {
+    const options = timbreOptionsForChip(appState.activeChip);
+    return buildLabeledSelect("Timbre", options.map((option) => option.audc), currentAudc, (value) => {
       const existing = importSession.overrides.get(trackIdx) || {};
-      importSession.overrides.set(trackIdx, { ...existing, personality: value });
-    });
+      importSession.overrides.set(trackIdx, { ...existing, audc: Number(value) });
+    }, (audc) => options.find((option) => option.audc === audc)?.label ?? String(audc));
   }
 
   function buildChannelDropdown(trackIdx, currentValue) {
-    let channelMap;
-    if (appState.activeChip === "NES") channelMap = NES_CHANNEL_LABELS;
-    else if (appState.activeChip === "TIA") channelMap = TIA_CHANNEL_LABELS;
-    else channelMap = POKEY_CHANNEL_LABELS;
-    const ids = Object.keys(channelMap);
+    const channels = CHANNELS[appState.activeChip];
+    const ids = channels.map((channel) => channel.id);
     return buildLabeledSelect("Channel", ids, currentValue, (value) => {
       const existing = importSession.overrides.get(trackIdx) || {};
       importSession.overrides.set(trackIdx, { ...existing, channel: value });
-    }, (id) => channelMap[id] ?? id);
+    }, (id) => channels.find((channel) => channel.id === id)?.name ?? id);
   }
 
   function buildLabeledSelect(labelText, values, currentValue, onChange, formatLabel = (v) => v) {
@@ -3488,7 +2872,7 @@
       return;
     }
 
-    if (hasExistingPianoRollNotes()) {
+    if (isSessionDirty()) {
       const ok = window.confirm(
         "Importing will replace all existing patterns and the song. Proceed?",
       );
@@ -3505,7 +2889,7 @@
         sourceIndex: trackIdx,
         track: entry.track,
         channel: override.channel ?? entry.channel,
-        personality: override.personality ?? entry.personality,
+        audc: override.audc ?? entry.audc,
       };
     });
 
@@ -3536,78 +2920,31 @@
       return { warnings: ["Invalid payload."], notesWritten: 0 };
     }
 
-    stopPlayback();
-
-    // Import MIDI = replace totale: smolla MIDI play/rec assegnazioni prima
-    // del reset, cosi' non rimangono puntate a canali di un chip precedente.
-    midi.playChannelId = null;
-    midi.recChannelId = null;
-    releaseAllMidiHolds();
-
-    // BPM dell'import: clamp negli stessi limiti dell'input UI.
-    const newBpm = Math.max(BPM_MIN, Math.min(BPM_MAX, Math.round(payload.bpm || 120)));
-    appState.bpm = newBpm;
-    bpmInput.value = String(newBpm);
-
     const chunkSize = VALID_IMPORT_PATTERN_LENGTHS.has(payload.patternLength)
       ? payload.patternLength
       : DEFAULT_IMPORT_PATTERN_LENGTH;
+    const chip = payload.chip || appState.activeChip;
+    const { patterns, patternOrder, song, warnings, notesWritten } = writeImport({
+      chip,
+      finalAssignments: payload.finalAssignments,
+      patternLength: chunkSize,
+    });
 
-    // Replace totale: cambia chip (se serve) e wipe completo di pattern/song.
-    // resetChannelsForChip ricostruisce un singolo P1 vuoto a stepCount 16; lo
-    // sostituiamo subito sotto con N pattern a stepCount = chunkSize.
-    if (payload.chip && payload.chip !== appState.activeChip) {
-      appState.activeChip = payload.chip;
-      chipSelect.value = payload.chip;
-    }
-    resetChannelsForChip(appState.activeChip);
-
-    // Step massimo (esclusivo) raggiunto da una qualunque nota assegnata: determina
-    // quanti pattern servono. Note non assegnate non contano.
-    let maxEnd = 0;
-    for (const assignment of payload.finalAssignments) {
-      for (const note of assignment.track?.notes || []) {
-        if (!Number.isInteger(note.step) || note.step < 0) continue;
-        const dur = Math.max(1, Number.isInteger(note.duration) ? note.duration : 1);
-        maxEnd = Math.max(maxEnd, note.step + dur);
-      }
-    }
-    const numChunks = Math.max(1, Math.ceil(maxEnd / chunkSize));
-
-    // Wipe esplicito dei pattern creati da resetChannelsForChip e ricostruzione.
-    appState.patterns = {};
-    appState.patternOrder = [];
-    appState.song = [];
-    patternIdCounter = 0;
-
-    const newPatternIds = [];
-    for (let i = 0; i < numChunks; i += 1) {
-      const id = nextPatternId();
-      appState.patterns[id] = createEmptyPattern(id, appState.activeChip, chunkSize);
-      appState.patternOrder.push(id);
-      appState.song.push(id);
-      newPatternIds.push(id);
-    }
-    appState.currentPatternId = newPatternIds[0];
-
-    const warnings = [];
-    let totalNotesWritten = 0;
-
-    for (const assignment of payload.finalAssignments) {
-      const notes = assignment.track?.notes || [];
-      const chunked = splitNotesIntoChunks(notes, chunkSize);
-
-      for (let chunkIdx = 0; chunkIdx < chunked.length; chunkIdx += 1) {
-        const segments = chunked[chunkIdx];
-        if (segments.length === 0) continue;
-        const patternId = newPatternIds[chunkIdx];
-        if (!patternId) continue; // safety: splitter ha emesso piu' chunk di quanti previsti
-
-        const result = writeAssignmentSegmentsToPattern(assignment, patternId, segments);
-        warnings.push(...result.warnings);
-        totalNotesWritten += result.notesWritten;
-      }
-    }
+    // Import MIDI = replace totale di pattern, song, mixer e ruoli MIDI.
+    stopPlayback();
+    resetMidiRoles();
+    resetChannelsForChip(chip);
+    Object.assign(appState, {
+      bpm: Math.max(BPM_MIN, Math.min(BPM_MAX, Math.round(payload.bpm || 120))),
+      patterns,
+      patternOrder,
+      song,
+      currentPatternId: patternOrder[0],
+      // Con piu' pattern, Play deve far sentire tutto il brano importato.
+      transportMode: patternOrder.length > 1 ? "song" : "pattern",
+    });
+    patternIdCounter = patternOrder.length;
+    syncControls();
 
     for (const item of payload.unassigned || []) {
       const trackName = item.track?.name || "Untitled";
@@ -3615,13 +2952,14 @@
     }
 
     render();
+    commitChange();
 
     console.log("[ChipRoll Import] Import applied.", {
       chip: appState.activeChip,
       bpm: appState.bpm,
       patternLength: chunkSize,
-      patternsCreated: numChunks,
-      notesWritten: totalNotesWritten,
+      patternsCreated: patternOrder.length,
+      notesWritten,
       warnings: warnings.length,
     });
 
@@ -3636,205 +2974,7 @@
       window.alert(`Import finished with ${warnings.length} warning${warnings.length === 1 ? "" : "s"}:\n\n${summary}${more}`);
     }
 
-    return { warnings, notesWritten: totalNotesWritten };
-  }
-
-  function writeAssignmentSegmentsToPattern(assignment, patternId, segments) {
-    const warnings = [];
-    let notesWritten = 0;
-    const { channel: channelId, personality } = assignment;
-
-    const data = channelData(channelId, patternId);
-
-    if (!data) {
-      warnings.push(`Channel ${channelId} not available on the ${appState.activeChip} chip. Skipped.`);
-      return { warnings, notesWritten };
-    }
-
-    // TIA/POKEY audc e' per-pattern: va settato su OGNI pattern in cui l'assignment viene
-    // scritto, altrimenti i pattern successivi suonano col timbro default. La personality
-    // dell'assignment (Sharp square / Smooth bass / Noise / ecc.) mappa su un audc concreto.
-    if (appState.activeChip === "TIA") {
-      data.audc = personalityToAudc(personality);
-    } else if (appState.activeChip === "POKEY") {
-      data.audc = personalityToPokeyAudc(personality);
-    }
-
-    const channelDef = getCurrentChannels().find((c) => c.id === channelId);
-
-    if (!channelDef) {
-      warnings.push(`Channel ${channelId} not found after AUDC update.`);
-      return { warnings, notesWritten };
-    }
-
-    for (const segment of segments) {
-      const row = pickRowForNote(channelDef, segment);
-
-      if (!row) {
-        warnings.push(`Pitch ${segment.pitch} on ${channelDef.name}: no row available.`);
-        continue;
-      }
-
-      notesWritten += insertImportedRun(
-        channelDef,
-        data,
-        row,
-        segment.step,
-        segment.duration,
-        patternId,
-        segment.isContinuation === true,
-      );
-    }
-
     return { warnings, notesWritten };
-  }
-
-  function insertImportedRun(channel, data, row, startStep, duration, patternId, startIsContinuation = false) {
-    let inserted = 0;
-
-    for (let i = 0; i < duration; i += 1) {
-      const step = startStep + i;
-      const key = `${row.id}:${step}`;
-
-      if (data.notes.has(key)) {
-        continue;
-      }
-
-      // Canale monofonico per step: pulisce note di altre righe sullo stesso step.
-      clearChannelStep(channel.id, step, patternId);
-
-      const entry = createEntryForCell(channel, row, step);
-      entry.isContinuation = startIsContinuation || i > 0;
-      data.notes.set(key, entry);
-      inserted += 1;
-    }
-
-    return inserted;
-  }
-
-  function pickRowForNote(channel, note) {
-    if (channel.kind === "noise" && channel.profile !== "TIA") {
-      return pickNesNoiseRow(channel, note.pitch);
-    }
-    return pickPitchedRow(channel, note.pitch);
-  }
-
-  function pickPitchedRow(channel, midiPitch) {
-    const rows = channel.rows;
-
-    if (!rows || rows.length === 0) {
-      return null;
-    }
-
-    const midis = rows.map(getRowMidi).filter((m) => m !== null);
-
-    if (midis.length === 0) {
-      return null;
-    }
-
-    const minMidi = Math.min(...midis);
-    const maxMidi = Math.max(...midis);
-
-    // Octave-shift per stare nel range del canale: una nota troppo alta/bassa
-    // viene trasposta di ottava finche' non rientra. Mantiene la classe di altezza
-    // (note name) anche se la voce reale e' diversa.
-    let target = midiPitch;
-
-    while (target > maxMidi) {
-      target -= 12;
-    }
-
-    while (target < minMidi) {
-      target += 12;
-    }
-
-    let best = null;
-    let bestDiff = Infinity;
-
-    for (const row of rows) {
-      const rowMidi = getRowMidi(row);
-
-      if (rowMidi === null) {
-        continue;
-      }
-
-      const diff = Math.abs(rowMidi - target);
-
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = row;
-      }
-    }
-
-    return best;
-  }
-
-  function pickNesNoiseRow(channel, pitch) {
-    // Mappatura kit MIDI -> period NES Noise (2-bin):
-    // pitch < 50 (kick / low tom / snare) -> period 14 (rumble basso)
-    // pitch >= 50 (hi-hat / cymbal / claves) -> period 4 (tono breve alto)
-    const targetIndex = pitch < 50 ? 14 : 4;
-    return channel.rows.find((r) => r.noiseIndex === targetIndex) || channel.rows[0] || null;
-  }
-
-  function getRowMidi(row) {
-    if (typeof row.midi === "number") {
-      return row.midi;
-    }
-
-    if (typeof row.label === "string") {
-      try {
-        return noteNameToMidi(row.label);
-      } catch (_) {
-        return null;
-      }
-    }
-
-    return null;
-  }
-
-  function personalityToAudc(personality) {
-    switch (personality) {
-      case "Sharp square":
-        return 1;
-      case "Noise/Percussion":
-        return 8;
-      case "Soft square":
-      case "Standard square":
-      case "Smooth bass":
-      default:
-        return 12;
-    }
-  }
-
-  function personalityToPokeyAudc(personality) {
-    // POKEY timbre options: $A0 Pure tone, $E0 Buzz, $80 Noise. Mappiamo coerentemente
-    // con buildPokeyConfig in gmMapping: Sharp -> Buzz, Noise/Percussion -> Noise,
-    // tutto il resto -> Pure tone (incluso Smooth bass, che su POKEY suona "clean low").
-    switch (personality) {
-      case "Sharp square":
-        return 0xE0;
-      case "Noise/Percussion":
-        return 0x80;
-      case "Soft square":
-      case "Standard square":
-      case "Smooth bass":
-      default:
-        return 0xA0;
-    }
-  }
-
-  function hasExistingPianoRollNotes() {
-    // Import sostituisce TUTTA la song (pattern + sequence), non solo il pattern
-    // corrente: controlliamo qualunque pattern abbia note in qualunque canale.
-    for (const pattern of Object.values(appState.patterns)) {
-      for (const channelId of Object.keys(pattern.channels)) {
-        if (pattern.channels[channelId].notes.size > 0) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   function escapeHtml(value) {
@@ -3900,11 +3040,22 @@
   }
 
   async function handleGlobalKeydown(event) {
+    if (!importOverlay.classList.contains("hidden")) {
+      // Pannello aperto: le scorciatoie agirebbero sulla sessione dietro.
+      if (event.key === "Escape") {
+        closeImportPanel();
+      }
+      return;
+    }
+
     if (isTextInputLike(event.target)) {
       return;
     }
 
-    const modifier = event.ctrlKey || event.metaKey;
+    // AltGr su Windows arriva come Ctrl+Alt: sulla tastiera italiana e' cosi' che
+    // si scrivono [ e ].
+    const altGraph = event.getModifierState("AltGraph");
+    const modifier = (event.ctrlKey || event.metaKey) && !altGraph;
 
     if (modifier) {
       if (event.code === "KeyS") {
@@ -3919,7 +3070,15 @@
       }
       if (event.code === "KeyD") {
         event.preventDefault();
-        duplicatePattern(appState.currentPatternId);
+        if (!event.repeat) {
+          duplicatePattern(appState.currentPatternId);
+        }
+        return;
+      }
+      const letter = event.key.toLowerCase();
+      if (letter === "z" || letter === "y") {
+        event.preventDefault();
+        applyHistory(letter === "y" || event.shiftKey ? history.redo() : history.undo());
         return;
       }
       return;
@@ -3927,6 +3086,9 @@
 
     if (event.code === "Space") {
       event.preventDefault();
+      if (event.repeat) {
+        return;
+      }
       if (isPlaying) {
         stopPlayback();
         return;
@@ -3935,13 +3097,13 @@
       return;
     }
 
-    if (event.code === "BracketLeft") {
+    if (event.key === "[" || (event.code === "BracketLeft" && !altGraph)) {
       event.preventDefault();
       goToAdjacentPattern(-1);
       return;
     }
 
-    if (event.code === "BracketRight") {
+    if (event.key === "]" || (event.code === "BracketRight" && !altGraph)) {
       event.preventDefault();
       goToAdjacentPattern(1);
       return;
@@ -3958,10 +3120,6 @@
     }
 
     return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
-  }
-
-  function isFinitePositive(value) {
-    return Number.isFinite(value) && value > 0;
   }
 
   function getStepDurationSeconds() {
@@ -3986,6 +3144,7 @@
     appState.bpm = clamped;
     event.target.value = String(clamped);
     stopPlayback();
+    commitChange();
   }
 
   function handleStepCountChange(event) {
@@ -4004,586 +3163,7 @@
     // stepCount e' per-pattern: la modifica tocca solo il pattern in edit.
     currentPattern().stepCount = value;
     render();
-  }
-
-  // Formato text di FamiTracker 0.4.2: le celle sono 4 token separati da spazio
-  // (note 3ch, instrument 2ch, volume 1ch, un effect da 3ch per COLUMNS=1).
-  // Riga vuota = sustain di quello che sta suonando, `---` = note off.
-  const FT_EMPTY_CELL = "... .. . ...";
-  const FT_NOTE_OFF_CELL = "--- .. . ...";
-  const FT_INSTRUMENT = "00";
-  const FT_VOLUME = "F";
-  // Il 2A03 espone 5 canali: ChipRoll ne usa 4, il DPCM resta vuoto ma la colonna
-  // deve esserci comunque o l'import fallisce sul separatore.
-  const FT_DPCM_CELL = "... .. . ...";
-  const FT_MAX_FRAMES = 128;
-
-  function buildFamiTrackerText() {
-    const channels = NES_CHANNEL_DEFS;
-    const orderedPatternIds = appState.patternOrder.slice();
-    if (orderedPatternIds.length === 0) {
-      return "# No patterns to export";
-    }
-
-    // FamiTracker text impone una pattern_length globale per il track. ChipRoll
-    // consente stepCount per-pattern: paddiamo i pattern brevi con righe vuote
-    // fino a max(stepCount). I pattern brevi avranno trailing rests visibili.
-    const stepCounts = orderedPatternIds.map((pid) => appState.patterns[pid].stepCount);
-    const maxStep = Math.max(...stepCounts);
-    const hasMixedStepCounts = stepCounts.some((s) => s !== maxStep);
-    const tempo = resolveFamiTrackerTempo(appState.bpm);
-
-    const orderSource = appState.song.length === 0 ? orderedPatternIds : appState.song;
-    let frames = orderSource
-      .map((pid) => orderedPatternIds.indexOf(pid))
-      .filter((index) => index >= 0);
-    if (frames.length === 0) {
-      frames = [0];
-    }
-    const droppedFrames = Math.max(0, frames.length - FT_MAX_FRAMES);
-    frames = frames.slice(0, FT_MAX_FRAMES);
-
-    const usedChannels = new Set(
-      channels
-        .map((channel) => channel.id)
-        .filter((id) =>
-          orderedPatternIds.some((pid) => (channelData(id, pid)?.notes.size ?? 0) > 0),
-        ),
-    );
-
-    const lines = ["# FamiTracker text export 0.4.2", ""];
-
-    lines.push(
-      "# Exported from ChipRoll.",
-      "# A row with a note is an attack, a blank row sustains the note above it and",
-      "# `---` is a note off, so a note held across N cells in ChipRoll becomes one",
-      "# attack followed by N-1 blank rows.",
-      "# ChipRoll treats a pattern boundary as a note off while a tracker sustains",
-      "# across the order, so each pattern cuts on its first silent row per channel.",
-    );
-    if (hasMixedStepCounts) {
-      lines.push(
-        `# Patterns have mixed step counts (${stepCounts.join(", ")}); shorter patterns are`,
-        `# padded to ${maxStep} rows with empty cells.`,
-      );
-    }
-    if (tempo.bpm !== appState.bpm) {
-      lines.push(
-        `# ChipRoll BPM ${appState.bpm} is outside the tracker tempo range; exported as`,
-        `# speed ${tempo.speed} / tempo ${tempo.tempo} (~${tempo.bpm} BPM at 4 rows per beat).`,
-      );
-    }
-    if (droppedFrames > 0) {
-      lines.push(`# Song truncated to ${FT_MAX_FRAMES} frames (${droppedFrames} dropped).`);
-    }
-    lines.push("");
-
-    lines.push(
-      "# Song information",
-      'TITLE           "ChipRoll session"',
-      'AUTHOR          ""',
-      'COPYRIGHT       ""',
-      "",
-      "# Song comment",
-      'COMMENT         "Exported from ChipRoll"',
-      "",
-      "# Global settings",
-      "MACHINE         0",
-      "FRAMERATE       0",
-      "EXPANSION       0",
-      "VIBRATO         1",
-      "SPLIT           32",
-      "",
-      "# Instruments",
-      // Nessuna sequence (-1 x5): la nota suona col volume della colonna, che e'
-      // quello che ChipRoll intende (niente envelope, niente arpeggio).
-      'INST2A03   0  -1  -1  -1  -1  -1 "ChipRoll"',
-      "",
-      "# Tracks",
-      "",
-    );
-
-    lines.push(`TRACK ${maxStep} ${tempo.speed} ${tempo.tempo} "ChipRoll"`);
-    lines.push("COLUMNS : 1 1 1 1 1");
-    lines.push("");
-
-    frames.forEach((patternIdx, frame) => {
-      // Un pattern ChipRoll copre tutti i canali: lo stesso indice va su tutte
-      // e 5 le colonne del frame.
-      const row = Array.from({ length: 5 }, () => toUpperHex(patternIdx, 2)).join(" ");
-      lines.push(`ORDER ${toUpperHex(frame, 2)} : ${row}`);
-    });
-    lines.push("");
-
-    orderedPatternIds.forEach((pid, patternIdx) => {
-      const pattern = appState.patterns[pid];
-      if (pattern.label) {
-        lines.push(`# ${pattern.label}`);
-      }
-      lines.push(`PATTERN ${toUpperHex(patternIdx, 2)}`);
-
-      // Parto da "sounding" a inizio pattern cosi' la prima riga vuota emette un
-      // note off: in ChipRoll il bordo pattern e' un note-off implicito, mentre
-      // nel tracker il suono prosegue oltre il confine di order. I canali mai
-      // usati nella sessione partono muti, cosi' restano puliti nel tracker.
-      const sounding = new Map(channels.map((channel) => [channel.id, usedChannels.has(channel.id)]));
-
-      for (let step = 0; step < maxStep; step += 1) {
-        const cells = channels.map((channel) => {
-          // Oltre pattern.stepCount siamo nel padding verso maxStep: silenzio.
-          const entry = step < pattern.stepCount ? getEntryForStep(channel.id, step, pid) : null;
-
-          if (!entry) {
-            if (sounding.get(channel.id)) {
-              sounding.set(channel.id, false);
-              return FT_NOTE_OFF_CELL;
-            }
-            return FT_EMPTY_CELL;
-          }
-
-          sounding.set(channel.id, true);
-          // Riga vuota = sustain: e' cosi' che il tracker scrive una nota tenuta.
-          if (isTiedToPrevious(channel.id, step, pid)) {
-            return FT_EMPTY_CELL;
-          }
-
-          return formatFamiTrackerCell(channel.id, entry);
-        });
-        cells.push(FT_DPCM_CELL);
-        lines.push(`ROW ${toUpperHex(step, 2)} : ${cells.join(" : ")}`);
-      }
-      lines.push("");
-    });
-
-    lines.push("# End of export", "END");
-
-    return lines.join("\n");
-  }
-
-  // FamiTracker deriva le righe al minuto da tempo*24/speed; ChipRoll ha 4 step
-  // per beat, quindi speed 6 / tempo = BPM combacia esatto. Il tempo pero' e'
-  // limitato a 32..255: sopra i 255 BPM dimezzo il tempo e lo speed.
-  function resolveFamiTrackerTempo(bpm) {
-    if (bpm <= 255) {
-      return { speed: 6, tempo: bpm, bpm };
-    }
-
-    const tempo = Math.min(255, Math.round(bpm / 2));
-    return { speed: 3, tempo, bpm: tempo * 2 };
-  }
-
-  function formatFamiTrackerCell(channelId, entry) {
-    if (!entry) {
-      return FT_EMPTY_CELL;
-    }
-
-    const channel = NES_CHANNEL_DEFS.find((item) => item.id === channelId);
-
-    if (!channel) {
-      return FT_EMPTY_CELL;
-    }
-
-    // Il valore di registro non entra nel file: nel tracker l'altezza sta nella
-    // nota, e la colonna instrument accetta solo indici < 64. I registri grezzi
-    // restano negli export ca65 e JSON.
-    const note = channel.kind === "noise"
-      ? formatNoiseToken(entry)
-      : formatFamiTrackerNote(entry.noteName);
-
-    if (note === "...") {
-      return FT_EMPTY_CELL;
-    }
-
-    return `${note} ${FT_INSTRUMENT} ${FT_VOLUME} ...`;
-  }
-
-  function buildCa65Assembly() {
-    // Layout: per ogni pattern, 4 stream RLE (pulse1/pulse2/triangle/noise)
-    // ognuno terminato da $00, piu' un descriptor con 4 .word puntatori.
-    // Pattern boundary = implicit note-off (lo stream termina, non sustaina
-    // cross-pattern). Le tabelle song mappano descriptor + step count e
-    // l'ordine di playback (chiuso da $FF). Header emette SONG_BPM e
-    // SONG_FRAMES_PER_STEP_{NTSC,PAL} cosi' il player puo' derivare il
-    // tempo dal BPM della composizione senza configurazione.
-    const stepDurSec = 60 / appState.bpm / 4;
-    const framesPerStepNtsc = Math.max(1, Math.round(stepDurSec * 60));
-    const framesPerStepPal = Math.max(1, Math.round(stepDurSec * 50));
-    const lines = [
-      "; Exported from ChipRoll - NES ca65 (song-aware)",
-      `; BPM: ${appState.bpm}`,
-      "; Per-channel RLE: pairs of (NOTE_SYMBOL, duration), $00 terminator.",
-      "; Each pattern has 4 streams (pulse1, pulse2, triangle, noise) and a",
-      "; descriptor of 4 .word entries. song_pattern_table indexes descriptors,",
-      "; song_order ends with $FF.",
-      "",
-      `SONG_BPM = ${appState.bpm}`,
-      `SONG_FRAMES_PER_STEP_NTSC = ${framesPerStepNtsc}   ; 60 Hz playback`,
-      `SONG_FRAMES_PER_STEP_PAL  = ${framesPerStepPal}   ; 50 Hz playback`,
-      "",
-    ];
-
-    for (const patternId of appState.patternOrder) {
-      const pattern = appState.patterns[patternId];
-      if (!pattern) {
-        continue;
-      }
-
-      lines.push(`PATTERN_${patternId}_STEPS = ${pattern.stepCount}`);
-      for (const channel of NES_CHANNEL_DEFS) {
-        lines.push(`pattern_${patternId}_${channel.id}_data:`);
-        for (const run of buildChannelRuns(channel.id, patternId, pattern.stepCount)) {
-          lines.push(`  .byte ${run.symbol}, $${toUpperHex(run.duration, 2)}`);
-        }
-        lines.push("  .byte $00");
-      }
-
-      lines.push(`pattern_${patternId}_descriptor:`);
-      for (const channel of NES_CHANNEL_DEFS) {
-        lines.push(`  .word pattern_${patternId}_${channel.id}_data`);
-      }
-      lines.push("");
-    }
-
-    lines.push("; Song tables");
-    lines.push("song_pattern_table:");
-    for (const patternId of appState.patternOrder) {
-      lines.push(`  .word pattern_${patternId}_descriptor`);
-    }
-
-    lines.push("song_length_table:");
-    for (const patternId of appState.patternOrder) {
-      lines.push(`  .byte PATTERN_${patternId}_STEPS`);
-    }
-
-    lines.push("song_order:");
-    if (appState.song.length === 0) {
-      lines.push("  .byte $FF   ; empty song");
-      lines.push("song_order_length = 0");
-    } else {
-      const indices = appState.song.map((sid) => appState.patternOrder.indexOf(sid));
-      const hex = indices.map((i) => `$${toUpperHex(i, 2)}`).join(", ");
-      lines.push(`  .byte ${hex}`);
-      lines.push("  .byte $FF   ; end marker");
-      lines.push(`song_order_length = ${appState.song.length}`);
-    }
-
-    return lines.join("\n");
-  }
-
-  function buildChannelRuns(channelId, patternId = appState.currentPatternId, stepCount = currentStepCount()) {
-    const runs = [];
-    let currentSymbol = null;
-    let currentDuration = 0;
-
-    for (let step = 0; step < stepCount; step += 1) {
-      const entry = getEntryForStep(channelId, step, patternId);
-      const symbol = entry ? toAssemblySymbol(channelId, entry.noteName) : "NOTE_REST";
-      // Una nota con isContinuation=true estende il run precedente.
-      // Le pause (NOTE_REST) consecutive si fondono sempre.
-      // Una nota click-inserita (isContinuation=false) inizia sempre un nuovo run,
-      // anche se ha lo stesso simbolo della precedente.
-      const canExtendRun =
-        symbol === currentSymbol &&
-        (symbol === "NOTE_REST" || (entry && entry.isContinuation === true));
-
-      if (canExtendRun) {
-        currentDuration += 1;
-        continue;
-      }
-
-      if (currentSymbol !== null) {
-        runs.push({ symbol: currentSymbol, duration: currentDuration });
-      }
-
-      currentSymbol = symbol;
-      currentDuration = 1;
-    }
-
-    if (currentSymbol !== null) {
-      runs.push({ symbol: currentSymbol, duration: currentDuration });
-    }
-
-    return runs;
-  }
-
-  function buildTiaCa65Assembly() {
-    // Layout: per ogni pattern, una label `pattern_PN:` con stream di triplette
-    // (AUDF, AUDC, AUDV), una riga per step, due canali per step (ch1 poi ch2).
-    // AUDV=$00 marca silenzio. AUDC per-step segue entry.audc (per-pattern in
-    // pratica: changeTiaTimbre cancella le note quando l'AUDC del canale cambia).
-    // AUDV bit 7 ($80) = "new onset" marker: il player puo' inserire un frame
-    // di silence prima della nota per articolare due note adiacenti dello stesso
-    // pitch (il TIA non ha envelope hardware, senza marker due note uguali
-    // suonano come una sola nota lunga). entry.isContinuation === true
-    // (drag-fill o MIDI sustain) NON setta il bit 7. Bit 7 mascherato via & $0F
-    // dal player prima di scrivere AUDV al chip.
-    // Header emette anche SONG_BPM e SONG_FRAMES_PER_STEP_{NTSC,PAL} cosi' il
-    // player puo' matchare il tempo della composizione senza configurazione.
-    // Alla fine, due tabelle song: song_pattern_table (.word per ogni pattern),
-    // song_length_table (step count per pattern), e song_order (sequenza di
-    // indici chiusa da $FF).
-    const stepDurSec = 60 / appState.bpm / 4;
-    const framesPerStepNtsc = Math.max(1, Math.round(stepDurSec * 60));
-    const framesPerStepPal = Math.max(1, Math.round(stepDurSec * 50));
-    const lines = [
-      "; Exported from ChipRoll - TIA-native ca65",
-      `; BPM: ${appState.bpm}`,
-      "; Format per step: ch1 (AUDF, AUDC, AUDV), then ch2 (AUDF, AUDC, AUDV).",
-      "; AUDV=$00 marks a silent step. AUDV bit 7 ($80) flags a new onset",
-      "; (player should articulate by writing AUDV=0 for one frame, then the",
-      "; volume from the low nibble). Continuation steps emit $0F (no bit 7).",
-      "; Patterns may have different step counts.",
-      "",
-      `SONG_BPM = ${appState.bpm}`,
-      `SONG_FRAMES_PER_STEP_NTSC = ${framesPerStepNtsc}   ; 60 Hz playback`,
-      `SONG_FRAMES_PER_STEP_PAL  = ${framesPerStepPal}   ; 50 Hz playback`,
-      "",
-    ];
-
-    for (const patternId of appState.patternOrder) {
-      const pattern = appState.patterns[patternId];
-      if (!pattern) {
-        continue;
-      }
-
-      lines.push(`PATTERN_${patternId}_STEPS = ${pattern.stepCount}`);
-      lines.push(`pattern_${patternId}:`);
-
-      for (let step = 0; step < pattern.stepCount; step += 1) {
-        const bytes = [];
-        for (const channel of TIA_CHANNEL_DEFS) {
-          const entry = getEntryForStep(channel.id, step, patternId);
-          if (entry) {
-            const audf = entry.registro ?? 0;
-            const audc = entry.audc ?? 0;
-            // Bit 7 = "new onset" flag. Continuation (drag/MIDI sustain) clears it.
-            const audv = entry.isContinuation === true ? 0x0F : 0x8F;
-            bytes.push(audf, audc, audv);
-          } else {
-            bytes.push(0, 0, 0);
-          }
-        }
-        const hex = bytes.map((b) => `$${toUpperHex(b, 2)}`).join(", ");
-        lines.push(`  .byte ${hex}   ; step ${step}`);
-      }
-
-      lines.push("");
-    }
-
-    lines.push("; Song tables");
-    lines.push("song_pattern_table:");
-    for (const patternId of appState.patternOrder) {
-      lines.push(`  .word pattern_${patternId}`);
-    }
-
-    lines.push("song_length_table:");
-    for (const patternId of appState.patternOrder) {
-      lines.push(`  .byte PATTERN_${patternId}_STEPS`);
-    }
-
-    lines.push("song_order:");
-    if (appState.song.length === 0) {
-      lines.push("  .byte $FF   ; empty song");
-      lines.push("song_order_length = 0");
-    } else {
-      const indices = appState.song.map((sid) => appState.patternOrder.indexOf(sid));
-      const hex = indices.map((i) => `$${toUpperHex(i, 2)}`).join(", ");
-      lines.push(`  .byte ${hex}`);
-      lines.push("  .byte $FF   ; end marker");
-      lines.push(`song_order_length = ${appState.song.length}`);
-    }
-
-    return lines.join("\n");
-  }
-
-  function buildPokeyCa65Assembly() {
-    // Layout: per ogni pattern una label `pokey_pattern_PN:` con uno stream
-    // di 9 byte per step (4 canali x (AUDF, AUDC), poi 1 byte onset mask).
-    // AUDC byte = high nibble (distortion: $A0/$E0/$80) OR'd con low nibble
-    // (volume 0-15). Sui rest AUDF=AUDC=$00 (volume 0 = silenzio garantito
-    // sul chip reale: POKEY non auto-mute senza una scrittura esplicita di
-    // volume 0). Onset byte: bit n (0..3) = "new onset" per il canale n+1
-    // (un nota nuova vs continuation). Il player tipico, quando il bit e'
-    // settato, scrive AUDC=$00 per un frame e applica il vero AUDC al frame
-    // successivo, cosi' due note adiacenti dello stesso pitch si percepiscono
-    // come due note distinte (POKEY non ha envelope hardware, stesso problema
-    // del TIA). entry.isContinuation === true (drag-fill o MIDI sustain) NON
-    // setta il bit. Bit 7 di AUDC e' occupato dal distortion code, quindi il
-    // marker non puo' essere in-band come sul TIA (AUDV bit 7).
-    // AUDCTL = $00 setup-time: nessun joined 16-bit, nessun filtro, clock
-    // 64 kHz su tutti i canali. Player tipico: scrive AUDCTL=$00 a $D208
-    // una volta init, poi stream pattern data a $D200..$D207 ogni frame.
-    const VOLUME_FULL = 0x0F;
-    const stepDurSec = 60 / appState.bpm / 4;
-    const framesPerStepNtsc = Math.max(1, Math.round(stepDurSec * 60));
-    const framesPerStepPal = Math.max(1, Math.round(stepDurSec * 50));
-    const lines = [
-      "; Exported from ChipRoll - POKEY-native ca65 (song-aware)",
-      `; BPM: ${appState.bpm}`,
-      "; AUDCTL = $00 (64 kHz clock, no joined, no filters). Set once at init.",
-      "; Format per step: 4 channels x (AUDF, AUDC) = 8 bytes, then 1 onset",
-      "; bitmask byte (bit n = new-onset flag for channel n+1, drag-sustain",
-      "; clears the bit). Player writes AUDC=$00 for one frame on onset bits",
-      "; to articulate adjacent same-pitch notes (POKEY has no envelope).",
-      "; AUDC byte: high nibble = distortion ($A=pure $E=buzz $8=noise),",
-      "; low nibble = volume (0-15, $F = full). AUDC=$00 = silent step.",
-      "",
-      `SONG_BPM = ${appState.bpm}`,
-      `SONG_FRAMES_PER_STEP_NTSC = ${framesPerStepNtsc}   ; 60 Hz playback`,
-      `SONG_FRAMES_PER_STEP_PAL  = ${framesPerStepPal}   ; 50 Hz playback`,
-      "",
-    ];
-
-    for (const patternId of appState.patternOrder) {
-      const pattern = appState.patterns[patternId];
-      if (!pattern) {
-        continue;
-      }
-
-      lines.push(`PATTERN_${patternId}_STEPS = ${pattern.stepCount}`);
-      lines.push(`pokey_pattern_${patternId}:`);
-
-      for (let step = 0; step < pattern.stepCount; step += 1) {
-        const bytes = [];
-        let onsetMask = 0;
-        let chIdx = 0;
-        for (const channel of POKEY_CHANNEL_DEFS) {
-          const entry = getEntryForStep(channel.id, step, patternId);
-          if (entry) {
-            const audf = entry.registro ?? 0;
-            const audc = ((entry.audc ?? 0) | VOLUME_FULL) & 0xFF;
-            bytes.push(audf, audc);
-            if (entry.isContinuation !== true) {
-              onsetMask |= (1 << chIdx);
-            }
-          } else {
-            bytes.push(0, 0);
-          }
-          chIdx += 1;
-        }
-        bytes.push(onsetMask);
-        const hex = bytes.map((b) => `$${toUpperHex(b, 2)}`).join(", ");
-        lines.push(`  .byte ${hex}   ; step ${step}`);
-      }
-
-      lines.push("");
-    }
-
-    lines.push("; Song tables");
-    lines.push("pokey_song_pattern_table:");
-    for (const patternId of appState.patternOrder) {
-      lines.push(`  .word pokey_pattern_${patternId}`);
-    }
-
-    lines.push("pokey_song_length_table:");
-    for (const patternId of appState.patternOrder) {
-      lines.push(`  .byte PATTERN_${patternId}_STEPS`);
-    }
-
-    lines.push("pokey_song_order:");
-    if (appState.song.length === 0) {
-      lines.push("  .byte $FF   ; empty song");
-      lines.push("pokey_song_order_length = 0");
-    } else {
-      const indices = appState.song.map((sid) => appState.patternOrder.indexOf(sid));
-      const hex = indices.map((i) => `$${toUpperHex(i, 2)}`).join(", ");
-      lines.push(`  .byte ${hex}`);
-      lines.push("  .byte $FF   ; end marker");
-      lines.push(`pokey_song_order_length = ${appState.song.length}`);
-    }
-
-    return lines.join("\n");
-  }
-
-  function buildGenericSessionJson() {
-    const channels = getCurrentChannels();
-    const snapshot = {
-      // format/format_version dicono al lettore che il campo `tie` c'e' ed e'
-      // autorevole: senza di esso una nota tenuta su 16 celle e 16 note ribattute
-      // erano indistinguibili, e chi legge doveva indovinare le durate.
-      format: "chiproll.grid",
-      format_version: 2,
-      tie_semantics:
-        "tie=true means this step continues the previous step's note with no re-attack; tie=false is a new attack.",
-      active_chip: appState.activeChip,
-      bpm: appState.bpm,
-      step_count: currentStepCount(),
-      channels: channels.map((channel) => ({
-        id: channel.id,
-        name: channel.name,
-        kind: channel.kind,
-        timbre: (channel.profile === "TIA" || channel.profile === "POKEY") ? channel.timbreLabel : null,
-        audc: (channel.profile === "TIA" || channel.profile === "POKEY") ? channel.audc : null,
-        muted: channelMixer(channel.id).muted,
-        solo: channelMixer(channel.id).solo,
-        steps: Array.from({ length: currentStepCount() }, (_, step) => {
-          const entry = getEntryForStep(channel.id, step);
-
-          if (!entry) {
-            return {
-              step,
-              note: null,
-              tie: false,
-              real_hz: null,
-              register: null,
-              cents_offset: null,
-            };
-          }
-
-          return {
-            step,
-            note: entry.noteName,
-            tie: isTiedToPrevious(channel.id, step),
-            real_hz: entry.hz ?? null,
-            register: resolveEntryRegister(channel, entry),
-            cents_offset: entry.nearest?.scarto_cents ?? null,
-          };
-        }),
-      })),
-    };
-
-    return JSON.stringify(snapshot, null, 2);
-  }
-
-  function resolveEntryRegister(channel, entry) {
-    return entry.registro ?? entry.nearest?.valore_registro ?? null;
-  }
-
-  function formatFamiTrackerNote(noteName) {
-    const match = /^([A-G])(#?)(-?\d+)$/.exec(noteName);
-
-    if (!match) {
-      return "...";
-    }
-
-    const [, pitch, sharp, octave] = match;
-    // Il token nota e' largo esattamente 3 caratteri: le ottave fuori da 0..7
-    // non sono rappresentabili (i range NES di ChipRoll stanno dentro).
-    if (Number(octave) < 0 || Number(octave) > 7) {
-      return "...";
-    }
-
-    return `${pitch}${sharp ? "#" : "-"}${octave}`;
-  }
-
-  // Nel canale noise FamiTracker scrive (nota ^ $0F) in $400E: invertendo qui,
-  // il valore che finisce nel registro e' lo stesso "Period N" scelto nella
-  // griglia, coerente con quello che emettono gli export ca65 e JSON.
-  function formatNoiseToken(entry) {
-    const index = Math.max(0, Math.min(15, Number(entry.registro) || 0));
-    return `${toUpperHex(15 - index, 1)}-#`;
-  }
-
-  function toAssemblySymbol(channelId, noteName) {
-    if (channelId === "noise") {
-      return `NOISE_${noteName.replace(/\s+/g, "_").toUpperCase()}`;
-    }
-
-    return `NOTE_${noteName.replace("#", "S").toUpperCase()}`;
-  }
-
-  function toUpperHex(value, width) {
-    return Number(value).toString(16).toUpperCase().padStart(width, "0");
+    commitChange();
   }
 
   function formatCents(cents) {
@@ -4605,119 +3185,27 @@
     return "intonation-bad";
   }
 
-  function buildNoteRange(startNote, endNote) {
-    const startMidi = noteNameToMidi(startNote);
-    const endMidi = noteNameToMidi(endNote);
-    const range = [];
-
-    for (let midi = endMidi; midi >= startMidi; midi -= 1) {
-      const label = midiToNoteName(midi);
-      range.push({
-        id: label,
-        label,
-        midi,
-        hz: midiToHz(midi),
-        isBlackKey: label.includes("#"),
-      });
-    }
-
-    return range;
+  // Avvio: in fondo, quando tutte le costanti del modulo esistono.
+  syncControls();
+  render();
+  history.reset(historyContent(), appState.currentPatternId);
+  updateHistoryButtons();
+  if (restoredSession) {
+    console.log("[ChipRoll] Last session restored from autosave.");
   }
+  void initMidi();
 
-  function buildNoiseRows() {
-    const rows = [];
-
-    for (let index = 15; index >= 0; index -= 1) {
-      rows.push({
-        id: `noise-${index}`,
-        label: `Period ${index}`,
-        hz: 40 + index,
-        noiseIndex: index,
-        isBlackKey: false,
-      });
-    }
-
-    return rows;
-  }
-
-  function buildTiaRows(audc) {
-    const table = getTiaFrequencyTable(audc);
-
-    return [...table.entries]
-      .sort((left, right) => right.hz - left.hz)
-      .map((entry) => {
-        const concert = createConcertPitchMatch(entry.hz);
-        return {
-          id: `tia-${audc}-${entry.audf}`,
-          label: concert.noteName,
-          targetHz: concert.concertHz,
-          outputHz: entry.hz,
-          audf: entry.audf,
-          isBlackKey: concert.noteName.includes("#"),
-          cents: concert.scarto_cents,
-        };
-      });
-  }
-
-  function createConcertPitchMatch(hz) {
-    const midi = hzToNearestMidi(hz);
-    const noteName = midiToNoteName(midi);
-    const concertHz = midiToHz(midi);
-    const cents = 1200 * Math.log2(hz / concertHz);
-
-    return {
-      noteName,
-      concertHz,
-      scarto_cents: cents,
-      intonato: Math.abs(cents) < 10,
-      hz_piu_vicino: hz,
-    };
-  }
-
-  function createRowIntonation(outputHz, targetHz) {
-    const cents = 1200 * Math.log2(outputHz / targetHz);
-
-    return {
-      hz_piu_vicino: outputHz,
-      scarto_cents: cents,
-      intonato: Math.abs(cents) < 10,
-    };
-  }
-
-  function hzToNearestMidi(hz) {
-    return Math.round(69 + 12 * Math.log2(hz / 440));
-  }
-
-  function noteNameToMidi(noteName) {
-    const match = /^([A-G])(#?)(-?\d+)$/.exec(noteName);
-
-    if (!match) {
-      throw new Error(`Nome nota non valido: ${noteName}`);
-    }
-
-    const [, pitch, sharp, octaveText] = match;
-    const pitchClassMap = {
-      C: 0,
-      D: 2,
-      E: 4,
-      F: 5,
-      G: 7,
-      A: 9,
-      B: 11,
-    };
-    const pitchClass = pitchClassMap[pitch] + (sharp ? 1 : 0);
-    const octave = Number(octaveText);
-    return (octave + 1) * 12 + pitchClass;
-  }
-
-  function midiToNoteName(midi) {
-    const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-    const pitchClass = ((midi % 12) + 12) % 12;
-    const octave = Math.floor(midi / 12) - 1;
-    return `${noteNames[pitchClass]}${octave}`;
-  }
-
-  function midiToHz(midi) {
-    return 440 * (2 ** ((midi - 69) / 12));
-  }
+  window.ChipRoll = window.ChipRoll || {};
+  window.ChipRoll.parseMidi = parseMidi;
+  window.ChipRoll.runImportPipeline = runImportPipeline;
+  window.ChipRoll.applyImportToPianoRoll = applyImportToPianoRoll;
+  window.ChipRoll.readFileAsArrayBuffer = readFileAsArrayBuffer;
+  window.ChipRoll.openImportPanel = openImportPanel;
+  window.ChipRoll.getImportSession = () => ({
+    parsedSong: importSession.parsedSong,
+    result: importSession.result,
+    overrides: Object.fromEntries(importSession.overrides),
+    voiceStrategy: importSession.voiceStrategy,
+    patternLength: importSession.patternLength,
+  });
 })();

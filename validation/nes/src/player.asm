@@ -11,7 +11,7 @@
 ;   - song_pattern_table:     .word per descriptor
 ;   - song_length_table:      step count per pattern
 ;   - song_order:             indices, $FF terminator
-;   - SONG_FRAMES_PER_STEP_NTSC: derived from BPM at export time
+;   - SONG_FRAMES_PER_STEP_NTSC_FP: exact frames per step (8.8 fixed point)
 ;
 ; Per-channel state is (MusicPtr, TicksRemaining). When ticks hit zero we pull
 ; the next (symbol, duration) from the stream and rewrite that channel's APU
@@ -88,6 +88,9 @@ PendingP2On         = $020C
 PendingP2Lo         = $020D
 PendingP2Hi         = $020E
 
+; Fractional part of the step length, carried from one step to the next.
+StepFraction        = $020F
+
 ; ----------------------------------------------------------------------------
 ; Code segment
 ; ----------------------------------------------------------------------------
@@ -132,22 +135,42 @@ WaitVBlank2:
     ; --- Init song state ---
     LDA #0
     STA OrderIndex
+    STA StepFraction
     JSR LoadCurrentPattern
     LDA #1               ; first DEC -> 0 -> DoStep immediately
     STA FrameCounter
 
 ; ----------------------------------------------------------------------------
-; Main loop
+; Main loop — idle; the music runs in the NMI, exactly once per frame.
+;
+; Do not poll $2002 for this: a read that lands on the very dot where the PPU
+; raises the VBlank flag clears it unseen, so a polling loop skips about one
+; frame in twenty and the whole song plays ~5% slow.
 ; ----------------------------------------------------------------------------
+    BIT $2002            ; drop a stale VBlank flag before enabling NMI
+    LDA #$80
+    STA $2000
+
 MainLoop:
-WaitFrame:
-    BIT $2002
-    BPL WaitFrame
-    JSR TickMusic
     JMP MainLoop
 
+NMI:
+    PHA
+    TXA
+    PHA
+    TYA
+    PHA
+    JSR TickMusic
+    PLA
+    TAY
+    PLA
+    TAX
+    PLA
+IRQ:
+    RTI
+
 ; ----------------------------------------------------------------------------
-; TickMusic — called once per VBlank
+; TickMusic — called once per frame, from the NMI
 ; ----------------------------------------------------------------------------
 TickMusic:
     ; --- Apply deferred onsets from the previous step ---
@@ -206,7 +229,14 @@ NoTriPending:
 
     DEC FrameCounter
     BNE TickDone
-    LDA #SONG_FRAMES_PER_STEP_NTSC
+    ; Next step length = whole frames + carry from the accumulated fraction, so
+    ; the average tempo matches the BPM exactly (120 BPM alternates 7 and 8).
+    LDA StepFraction
+    CLC
+    ADC #<SONG_FRAMES_PER_STEP_NTSC_FP
+    STA StepFraction
+    LDA #>SONG_FRAMES_PER_STEP_NTSC_FP
+    ADC #0
     STA FrameCounter
 
     LDX #0
@@ -480,9 +510,9 @@ DescLoop:
 ; NMI / IRQ vectors
 ; ----------------------------------------------------------------------------
     .segment "VECTORS"
-    .word Reset            ; NMI
+    .word NMI              ; NMI
     .word Reset            ; Reset
-    .word Reset            ; IRQ/BRK
+    .word IRQ              ; IRQ/BRK
 
 ; ----------------------------------------------------------------------------
 ; CHR ROM (8 KiB) — empty, we never render tiles

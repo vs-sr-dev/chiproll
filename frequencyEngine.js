@@ -27,11 +27,14 @@
       { label: "Noise", audc: 8 },
     ];
     // AUDC bits 5-7 selezionano il distortion mode (vedi Furnace POKEY doc):
-    // $A0 = pure square, $E0 = buzz (poly4), $80 = soft noise (poly17).
+    // $A0 = pure square, $C0 = buzz (poly4), $80 = soft noise (poly17).
+    // ATTENZIONE: $E0 NON e' un buzz. Il bit 5 (PURE) vince sul bit 6 (POLY4),
+    // quindi sul chip $E0 suona identico a $A0 (il "7" di Furnace e' un indice
+    // di menu, non il valore del registro).
     // Bits 0-3 (volume) e bit 4 (volume-only) li mantiene il player a runtime.
     const POKEY_TIMBRE_OPTIONS = [
       { label: "Pure tone", audc: 0xA0 },
-      { label: "Buzz",      audc: 0xE0 },
+      { label: "Buzz",      audc: 0xC0 },
       { label: "Noise",     audc: 0x80 },
     ];
     const TIA_AUDC1_HZ = [
@@ -96,9 +99,8 @@
       8: buildTiaTable(8, TIA_AUDC8_HZ),
     };
 
-    // POKEY: tutti e 3 i timbres usano lo stesso clock 64 kHz e quindi la
-    // stessa tabella di frequenze. Differiscono solo per come l'audio
-    // synth e il player chip interpretano AUDC (square vs buzz vs noise).
+    // POKEY Pure tone / Noise: il contatore a 64 kHz commuta l'uscita ogni
+    // AUDF+1 colpi, quindi f = 64000 / (2 * (AUDF+1)).
     function buildPokeyTable(audc) {
       return {
         chip: "POKEY",
@@ -110,9 +112,24 @@
       };
     }
 
+    // POKEY Buzz ($C0): a ogni underflow l'uscita campiona il poly4, che si
+    // ripete ogni 15 campioni: f = 64000 / (15 * (AUDF+1)). Se AUDF+1 e'
+    // multiplo di 3 o 5 il campionamento salta dentro la sequenza: cambiano
+    // timbro e altezza, e con i multipli di 15 il canale tace. Teniamo solo i
+    // valori coprimi con 15, che suonano tutti con lo stesso timbro.
+    function buildPokeyBuzzTable(audc) {
+      const entries = [];
+      for (let audf = 0; audf <= POKEY_AUDF_MAX; audf += 1) {
+        const divisor = audf + 1;
+        if (divisor % 3 === 0 || divisor % 5 === 0) continue;
+        entries.push({ hz: POKEY_CLOCK_HZ / (15 * divisor), audf });
+      }
+      return { chip: "POKEY", audc, entries };
+    }
+
     const POKEY_FREQUENCY_TABLES = {
       0xA0: buildPokeyTable(0xA0),
-      0xE0: buildPokeyTable(0xE0),
+      0xC0: buildPokeyBuzzTable(0xC0),
       0x80: buildPokeyTable(0x80),
     };
 
@@ -248,6 +265,12 @@
       return entry;
     }
 
+    // Clock del registro a scorrimento del canale Noise NES: e' quello che
+    // rende "scuro" o "chiaro" ogni periodo.
+    function getNoiseClockHz(index) {
+      return NES_CPU_HZ / getNoisePeriodEntry(index).periodo;
+    }
+
     return {
       NES_PULSE_FREQUENCY_TABLE,
       NES_TRIANGLE_FREQUENCY_TABLE,
@@ -261,6 +284,7 @@
       getNearestTiaNote,
       getNearestPokeyNote,
       getNoisePeriodEntry,
+      getNoiseClockHz,
       getTiaFrequencyTable,
       getPokeyFrequencyTable,
     };
