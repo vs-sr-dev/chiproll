@@ -112,6 +112,8 @@
         "# attack followed by N-1 blank rows.",
         "# ChipRoll treats a pattern boundary as a note off while a tracker sustains",
         "# across the order, so each pattern cuts on its first silent row per channel.",
+        "# FamiTracker octaves follow the period table (440 Hz on a pulse is A-3), so",
+        "# pulse notes read one octave lower here than in ChipRoll; the pitch is the same.",
       );
       if (hasMixedStepCounts) {
         lines.push(
@@ -208,7 +210,8 @@
         lines.push("");
       });
 
-      lines.push("# End of export", "END");
+      // Solo un commento: "END" non e' un comando, l'importer lo segnala come errore.
+      lines.push("# End of export", "");
 
       return { text: lines.join("\n"), warnings };
     }
@@ -241,7 +244,7 @@
       // restano negli export ca65 e JSON.
       const note = channel.kind === "noise"
         ? formatNoiseToken(entry)
-        : formatFamiTrackerNote(entry.noteName);
+        : formatFamiTrackerNote(entry.noteName, channel.chip === "NES_PULSE" ? -1 : 0);
 
       if (note === "...") {
         return FT_EMPTY_CELL;
@@ -488,17 +491,22 @@
       return { text: JSON.stringify(snapshot, null, 2), warnings: [] };
     }
 
-    function formatFamiTrackerNote(noteName) {
+    // Le ottave di FamiTracker nominano il periodo, non l'altezza: A-3 e' il
+    // periodo 253, cioe' 440 Hz sul Pulse (il nostro A4) e 220 Hz sul Triangle, che
+    // a parita' di periodo suona un'ottava sotto (il nostro A3). Quindi i Pulse
+    // scendono di un'ottava nel nome e il Triangle resta com'e'.
+    function formatFamiTrackerNote(noteName, octaveShift) {
       const match = /^([A-G])(#?)(-?\d+)$/.exec(noteName);
 
       if (!match) {
         return "...";
       }
 
-      const [, pitch, sharp, octave] = match;
+      const [, pitch, sharp, octaveText] = match;
+      const octave = Number(octaveText) + octaveShift;
       // Il token nota e' largo esattamente 3 caratteri: le ottave fuori da 0..7
       // non sono rappresentabili (i range NES di ChipRoll stanno dentro).
-      if (Number(octave) < 0 || Number(octave) > 7) {
+      if (octave < 0 || octave > 7) {
         return "...";
       }
 

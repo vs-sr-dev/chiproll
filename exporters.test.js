@@ -95,6 +95,40 @@ for (let bpm = 40; bpm <= 300; bpm += 1) {
   assert.deepEqual(rows.map((row, i) => (row.includes("D00") ? i : -1)).filter((i) => i >= 0), [7]);
 }
 
+// 6-ter) Solo comandi che l'importer conosce (tabella CT del suo TextExporter.cpp).
+{
+  const known = new Set([
+    "TITLE", "AUTHOR", "COPYRIGHT", "COMMENT", "MACHINE", "FRAMERATE", "EXPANSION", "VIBRATO",
+    "SPLIT", "INST2A03", "TRACK", "COLUMNS", "ORDER", "PATTERN", "ROW",
+  ]);
+  const s = session("NES", 2, [8, 16]);
+  s.patterns.P1.label = "Intro";
+  for (const line of E.buildFamiTrackerText(s).text.split("\n")) {
+    if (line === "" || line.startsWith("#")) continue;
+    assert.ok(known.has(line.split(" ")[0]), `unknown command: ${line}`);
+  }
+}
+
+// 6-bis) FamiTracker: ogni nota deve finire sullo stesso periodo che ChipRoll
+//    scrive negli altri export. Nel suo sorgente la nota 45 (A-3) vale 440 Hz e
+//    Pulse e Triangle usano la stessa tabella: periodo = CPU / (16 * f) - 1.
+{
+  const names = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
+  for (const [channelId, column] of [["pulse1", 1], ["pulse2", 2], ["triangle", 3]]) {
+    const { rows } = M.channelFor("NES", channelId);
+    rows.forEach((row, rowIndex) => {
+      const s = session("NES");
+      put(s, "P1", channelId, rowIndex, 0);
+      const line = E.buildFamiTrackerText(s).text.split("\n").find((l) => l.startsWith("ROW 00"));
+      const token = line.split(" : ")[column].slice(0, 3);
+      const note = names.indexOf(token.slice(0, 2)) + 12 * Number(token[2]);
+      const period = Math.round(1789773 / (16 * 440 * 2 ** ((note - 45) / 12)) - 1);
+      const { registro } = M.getEntryAt(s.patterns.P1, channelId, 0);
+      assert.ok(Math.abs(period - registro) <= 1, `${channelId} ${row.id} -> ${token}: ${period} vs ${registro}`);
+    });
+  }
+}
+
 // 7) JSON: frequenza reale del chip, non quella ideale.
 {
   const s = session("POKEY");
